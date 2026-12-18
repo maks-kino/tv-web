@@ -77,6 +77,26 @@
     return v !== undefined && v !== null && String(v).trim() !== "";
   }
 
+  function detectMobileDevice() {
+    var ua = (navigator && navigator.userAgent) || "";
+    var uaMobile = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(ua);
+    var coarse = false;
+    try {
+      coarse = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    } catch (e) {}
+    var narrow = window.innerWidth <= 680;
+    return Boolean(uaMobile || (coarse && narrow));
+  }
+
+  function hasSavedGuestProfile() {
+    try {
+      if (window.localStorage) {
+        return Boolean(window.localStorage.getItem(GUEST_PROFILE_KEY));
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function toCx(url) {
     if (!hasText(url)) {
       return "";
@@ -190,7 +210,11 @@
         }
       }
     } catch (e) {}
-    return { collections: [], viewMode: "list", lastCollectionId: "" };
+    return {
+      collections: [],
+      viewMode: detectMobileDevice() ? "cards" : "list",
+      lastCollectionId: ""
+    };
   }
 
   function saveGuestProfile(prof) {
@@ -275,7 +299,7 @@
         } else {
           var initData = {
             collections: [],
-            viewMode: "list",
+            viewMode: detectMobileDevice() ? "cards" : "list",
             lastCollectionId: ""
           };
           applyProfileAndRender(initData);
@@ -2214,8 +2238,16 @@
   }
 
   function init() {
+    var isMob = detectMobileDevice();
+    if (document.body) {
+      document.body.classList.toggle("is-mobile", isMob);
+    }
     syncClearQueryButton();
-    applyProfileAndRender(loadGuestProfile());
+    var guestProf = loadGuestProfile();
+    if (isMob && !hasSavedGuestProfile()) {
+      guestProf.viewMode = "cards";
+    }
+    applyProfileAndRender(guestProf);
     syncViewModeButtons();
     syncFeedButtons();
     bindEvents();
