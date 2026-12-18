@@ -40,6 +40,13 @@
     "DECEMBER"
   ];
 
+  var RELATION_LABELS = {
+    SEQUEL: "Сиквел",
+    PREQUEL: "Приквел",
+    REMAKE: "Ремейк",
+    UNKNOWN: "Связанное"
+  };
+
   var fbAuth = null;
   var fbDb = null;
   var currentUser = null;
@@ -64,6 +71,10 @@
   var scrollObserver = null;
   var nextPageTimer = null;
   var filmDetailsCache = {};
+  var seasonsCache = {};
+  var relationsCache = {};
+  var seasonsQueue = [];
+  var activeSeasonRequests = 0;
   var pointerDragState = null;
 
   function el(id) {
@@ -79,6 +90,22 @@
       return "";
     }
     return String(url).trim().replace(/(\.ru)(?=([/?#]|$))/gi, ".cx");
+  }
+
+  function pluralSeasons(count) {
+    var n = Math.abs(parseInt(count, 10) || 0);
+    var mod100 = n % 100;
+    if (mod100 >= 11 && mod100 <= 14) {
+      return n + " сезонов";
+    }
+    var mod10 = n % 10;
+    if (mod10 === 1) {
+      return n + " сезон";
+    }
+    if (mod10 >= 2 && mod10 <= 4) {
+      return n + " сезона";
+    }
+    return n + " сезонов";
   }
 
   function setAuthMessage(text, isOk) {
@@ -782,6 +809,82 @@
     return rows;
   }
 
+  function updateSeasonsBadgesDom(filmId, text) {
+    var nodes = document.querySelectorAll('[data-seasons-id="' + filmId + '"]');
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].textContent = text;
+    }
+  }
+
+  function pumpSeasonsQueue() {
+    while (activeSeasonRequests < 3 && seasonsQueue.length > 0) {
+      var job = seasonsQueue.shift();
+      var filmId = job.filmId;
+      if (seasonsCache[filmId]) {
+        updateSeasonsBadgesDom(filmId, seasonsCache[filmId]);
+        continue;
+      }
+      activeSeasonRequests++;
+      (function (id) {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id) + "/seasons", true);
+        xhr.setRequestHeader("X-API-KEY", getApiKey());
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.timeout = 10000;
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) {
+            return;
+          }
+          activeSeasonRequests--;
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              var d = JSON.parse(xhr.responseText) || {};
+              var total =
+                typeof d.total === "number" && d.total > 0
+                  ? d.total
+                  : Array.isArray(d.items)
+                  ? d.items.length
+                  : 0;
+              var label = total > 0 ? "Сезонов: " + pluralSeasons(total) : "";
+              seasonsCache[id] = label;
+              updateSeasonsBadgesDom(id, label);
+            } catch (e) {}
+          }
+          pumpSeasonsQueue();
+        };
+        xhr.ontimeout = function () {
+          activeSeasonRequests--;
+          pumpSeasonsQueue();
+        };
+        xhr.onerror = function () {
+          activeSeasonRequests--;
+          pumpSeasonsQueue();
+        };
+        xhr.send();
+      })(filmId);
+    }
+  }
+
+  function createSeasonsLine(item) {
+    if (!item || !item.isSeries) {
+      return null;
+    }
+    var div = document.createElement("div");
+    div.className = "seasons-line";
+    var id = hasText(item.filmId) && /^\d+$/.test(String(item.filmId).trim()) ? String(item.filmId).trim() : "";
+    if (id) {
+      div.setAttribute("data-seasons-id", id);
+      if (seasonsCache[id]) {
+        div.textContent = seasonsCache[id];
+      } else {
+        div.textContent = "Сезоны: загрузка...";
+        seasonsQueue.push({ filmId: id });
+        pumpSeasonsQueue();
+      }
+    }
+    return div;
+  }
+
   function closePicker() {
     if (openPickerHost && openPickerHost.parentNode) {
       openPickerHost.parentNode.removeChild(openPickerHost);
@@ -1020,6 +1123,97 @@
     }
   }
 
+  function renderFranchiseList(items) {
+    var block = el("info-franchise-block");
+    var list = el("info-franchise-list");
+    if (!block || !list) {
+      return;
+    }
+    list.innerHTML = "";
+    if (!Array.isArray(items) || !items.length) {
+      block.classList.remove("visible");
+      return;
+    }
+    for (var i = 0; i < items.length; i++) {
+      (function (rel) {
+        var name = hasText(rel.nameRu)
+          ? String(rel.nameRu).trim()
+          : hasText(rel.nameEn)
+          ? String(rel.nameEn).trim()
+          : String(rel.nameOriginal || "Часть франшизы").trim();
+        var relId = rel.filmId ? String(rel.filmId).trim() : "";
+        var relType = RELATION_LABELS[rel.relationType] || "Франшиза";
+        var poster = hasText(rel.posterUrlPreview)
+          ? String(rel.posterUrlPreview).trim()
+          : hasText(rel.posterUrl)
+          ? String(rel.posterUrl).trim()
+          : "";
+
+        var row = document.createElement("div");
+        row.className = "franchise-item";
+
+        if (hasText(poster)) {
+          var img = document.createElement("img");
+          img.className = "franchise-thumb";
+          img.src = poster;
+          img.alt = name;
+          img.loading = "lazy";
+          row.appendChild(img);
+        }
+
+        var meta = document.createElement("div");
+        meta.className = "franchise-meta";
+
+        var titleEl = document.createElement("div");
+        titleEl.className = "franchise-name";
+        titleEl.textContent = name;
+        titleEl.title = name;
+        meta.appendChild(titleEl);
+
+        var roleEl = document.createElement("div");
+        roleEl.className = "franchise-role";
+        roleEl.textContent = relType;
+        meta.appendChild(roleEl);
+
+        var links = document.createElement("div");
+        links.className = "franchise-links";
+
+        var watchA = document.createElement("a");
+        watchA.className = "franchise-link-btn";
+        watchA.target = "_blank";
+        watchA.rel = "noopener noreferrer";
+        watchA.textContent = "Смотреть";
+        watchA.href = relId
+          ? toCx(FILM_CX + encodeURIComponent(relId) + "/")
+          : toCx(QUERY_CX + encodeURIComponent(name));
+        links.appendChild(watchA);
+
+        if (relId) {
+          var infoB = document.createElement("button");
+          infoB.type = "button";
+          infoB.className = "franchise-info-btn";
+          infoB.textContent = "i";
+          infoB.addEventListener("click", function () {
+            openInfoModal({
+              filmId: relId,
+              title: name,
+              subtitle: relType,
+              poster: poster,
+              category: "Фильм",
+              isSeries: false
+            });
+          });
+          links.appendChild(infoB);
+        }
+
+        meta.appendChild(links);
+        row.appendChild(meta);
+        list.appendChild(row);
+      })(items[i]);
+    }
+    block.classList.add("visible");
+  }
+
   function openInfoModal(item) {
     if (!item) {
       return;
@@ -1031,8 +1225,13 @@
     var tagsEl = el("info-modal-tags");
     var sloganEl = el("info-modal-slogan");
     var descEl = el("info-modal-desc");
+    var franchiseBlock = el("info-franchise-block");
     if (!backdrop) {
       return;
+    }
+
+    if (franchiseBlock) {
+      franchiseBlock.classList.remove("visible");
     }
 
     if (titleEl) {
@@ -1111,57 +1310,85 @@
       var id = String(item.filmId).trim();
       if (filmDetailsCache[id]) {
         renderDetails(filmDetailsCache[id]);
-        return;
-      }
-      var xhr = new XMLHttpRequest();
-      xhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id), true);
-      xhr.setRequestHeader("X-API-KEY", getApiKey());
-      xhr.setRequestHeader("Content-Type", "application/json");
-      xhr.timeout = 10000;
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState !== 4) {
-          return;
-        }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          try {
-            var d = JSON.parse(xhr.responseText) || {};
-            var detail = {
-              slogan: hasText(d.slogan) ? String(d.slogan).trim() : "",
-              description: hasText(d.description)
-                ? String(d.description).trim()
-                : hasText(d.shortDescription)
-                ? String(d.shortDescription).trim()
-                : "",
-              rating:
-                d.ratingKinopoisk !== undefined && d.ratingKinopoisk !== null
-                  ? String(d.ratingKinopoisk)
+      } else {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id), true);
+        xhr.setRequestHeader("X-API-KEY", getApiKey());
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.timeout = 10000;
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) {
+            return;
+          }
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try {
+              var d = JSON.parse(xhr.responseText) || {};
+              var detail = {
+                slogan: hasText(d.slogan) ? String(d.slogan).trim() : "",
+                description: hasText(d.description)
+                  ? String(d.description).trim()
+                  : hasText(d.shortDescription)
+                  ? String(d.shortDescription).trim()
                   : "",
-              duration: formatDuration(d.editorAnnotation || d.filmLength),
-              genres: Array.isArray(d.genres)
-                ? d.genres
-                    .map(function (g) {
-                      return g && g.genre ? String(g.genre).trim() : "";
-                    })
-                    .filter(hasText)
-                    .join(", ")
-                : "",
-              countries: Array.isArray(d.countries)
-                ? d.countries
-                    .map(function (c) {
-                      return c && c.country ? String(c.country).trim() : "";
-                    })
-                    .filter(hasText)
-                    .join(", ")
-                : ""
-            };
-            filmDetailsCache[id] = detail;
-            if (backdrop.classList.contains("open")) {
-              renderDetails(detail);
+                rating:
+                  d.ratingKinopoisk !== undefined && d.ratingKinopoisk !== null
+                    ? String(d.ratingKinopoisk)
+                    : "",
+                duration: formatDuration(d.editorAnnotation || d.filmLength),
+                genres: Array.isArray(d.genres)
+                  ? d.genres
+                      .map(function (g) {
+                        return g && g.genre ? String(g.genre).trim() : "";
+                      })
+                      .filter(hasText)
+                      .join(", ")
+                  : "",
+                countries: Array.isArray(d.countries)
+                  ? d.countries
+                      .map(function (c) {
+                        return c && c.country ? String(c.country).trim() : "";
+                      })
+                      .filter(hasText)
+                      .join(", ")
+                  : ""
+              };
+              filmDetailsCache[id] = detail;
+              if (backdrop.classList.contains("open")) {
+                renderDetails(detail);
+              }
+            } catch (e) {}
+          }
+        };
+        xhr.send();
+      }
+
+      if (!item.isSeries) {
+        if (relationsCache[id]) {
+          renderFranchiseList(relationsCache[id]);
+        } else {
+          var relXhr = new XMLHttpRequest();
+          relXhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id) + "/sequels_and_relations", true);
+          relXhr.setRequestHeader("X-API-KEY", getApiKey());
+          relXhr.setRequestHeader("Content-Type", "application/json");
+          relXhr.timeout = 10000;
+          relXhr.onreadystatechange = function () {
+            if (relXhr.readyState !== 4) {
+              return;
             }
-          } catch (e) {}
+            if (relXhr.status >= 200 && relXhr.status < 300) {
+              try {
+                var relList = JSON.parse(relXhr.responseText);
+                var arr = Array.isArray(relList) ? relList : [];
+                relationsCache[id] = arr;
+                if (backdrop.classList.contains("open")) {
+                  renderFranchiseList(arr);
+                }
+              } catch (e) {}
+            }
+          };
+          relXhr.send();
         }
-      };
-      xhr.send();
+      }
     }
   }
 
@@ -1451,6 +1678,10 @@
     tDiv.className = "title-cell";
     tDiv.textContent = item.title;
     tdTitle.appendChild(tDiv);
+    var seasonsEl = createSeasonsLine(item);
+    if (seasonsEl) {
+      tdTitle.appendChild(seasonsEl);
+    }
     tr.appendChild(tdTitle);
 
     var tdYear = document.createElement("td");
@@ -1509,6 +1740,10 @@
     tDiv.className = "kp-card-title";
     tDiv.textContent = item.title;
     titleBlock.appendChild(tDiv);
+    var seasonsEl = createSeasonsLine(item);
+    if (seasonsEl) {
+      titleBlock.appendChild(seasonsEl);
+    }
     card.appendChild(titleBlock);
 
     var posterWrap = document.createElement("div");
@@ -1593,6 +1828,7 @@
     }
     closePicker();
     out.innerHTML = "";
+    seasonsQueue = [];
     var hasItems = Boolean(rows && rows.length > 0);
     var totalToShow =
       typeof displayTotal === "number" ? displayTotal : hasItems ? rows.length : 0;
@@ -1608,6 +1844,7 @@
         grid.appendChild(buildCardElement(rows[c], c, isCollectionMode, rows.length));
       }
       out.appendChild(grid);
+      pumpSeasonsQueue();
       return;
     }
 
@@ -1640,6 +1877,7 @@
 
     table.appendChild(tbody);
     out.appendChild(table);
+    pumpSeasonsQueue();
   }
 
   function switchViewMode(nextMode) {
@@ -1828,6 +2066,7 @@
             lastSearchRows = lastSearchRows.concat(mapped);
             updateResultsToolbar(lastSearchTotalCount, lastSearchRows.length > 0);
             appendRowsToView(mapped, prevLen, false);
+            pumpSeasonsQueue();
           }
 
           scheduleNextPageCheck(150);

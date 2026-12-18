@@ -657,6 +657,13 @@
       color: #ffffff;
     }
 
+    .seasons-line {
+      margin-top: 5px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #7dd3fc;
+    }
+
     .cat-badge {
       display: inline-flex;
       align-items: center;
@@ -1016,7 +1023,7 @@
 
     .info-modal {
       width: 100%;
-      max-width: 780px;
+      max-width: 820px;
       max-height: 90vh;
       overflow-y: auto;
       background: linear-gradient(180deg, #161e2d, #101622);
@@ -1126,6 +1133,100 @@
       margin: 0;
     }
 
+    .info-franchise-block {
+      margin-top: 22px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border-subtle);
+      display: none;
+    }
+
+    .info-franchise-block.visible {
+      display: block;
+    }
+
+    .info-franchise-title {
+      margin: 0 0 12px;
+      font-size: 17px;
+      font-weight: 800;
+      color: #fbbf24;
+    }
+
+    .info-franchise-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 10px;
+    }
+
+    .franchise-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 13px;
+      background: rgba(23, 31, 46, 0.92);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .franchise-thumb {
+      width: 42px;
+      height: 60px;
+      object-fit: contain;
+      border-radius: 8px;
+      background: #0b0f17;
+      flex-shrink: 0;
+    }
+
+    .franchise-meta {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .franchise-name {
+      font-size: 14px;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.25;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .franchise-role {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .franchise-links {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .franchise-link-btn, .franchise-info-btn {
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      border-radius: 8px;
+      border: 0;
+      cursor: pointer;
+      text-decoration: none;
+      color: #ffffff;
+    }
+
+    .franchise-link-btn {
+      background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+    }
+
+    .franchise-info-btn {
+      background: rgba(14, 116, 144, 0.35);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #bae6fd;
+    }
+
     .drag-ghost {
       position: fixed;
       z-index: 400;
@@ -1222,6 +1323,10 @@
           <p id="info-modal-slogan" class="info-slogan"></p>
           <div id="info-modal-desc" class="info-desc"></div>
         </div>
+      </div>
+      <div id="info-franchise-block" class="info-franchise-block">
+        <h3 class="info-franchise-title">Продолжения и части франшизы</h3>
+        <div id="info-franchise-list" class="info-franchise-list"></div>
       </div>
     </div>
   </div>
