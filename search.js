@@ -1519,7 +1519,20 @@
     openCollectionView(colId);
   }
 
-  function moveCollectionItem(colId, fromIdx, toIdx) {
+  function focusElementWithoutScroll(node) {
+    if (!node || typeof node.focus !== "function") {
+      return;
+    }
+    try {
+      node.focus({ preventScroll: true });
+    } catch (e) {
+      try {
+        node.focus();
+      } catch (e2) {}
+    }
+  }
+
+  function moveCollectionItem(colId, fromIdx, toIdx, focusHint) {
     var cols = loadCollections();
     var col = findCollection(cols, colId);
     if (!col || !Array.isArray(col.items)) {
@@ -1529,11 +1542,48 @@
     if (fromIdx < 0 || fromIdx >= len || toIdx < 0 || toIdx >= len || fromIdx === toIdx) {
       return;
     }
+
+    var out = el("out");
+    var prevNode = out ? out.querySelector('[data-col-idx="' + fromIdx + '"]') : null;
+    var prevTop = prevNode && prevNode.getBoundingClientRect ? prevNode.getBoundingClientRect().top : null;
+    var prevScrollY =
+      typeof window.scrollY === "number"
+        ? window.scrollY
+        : typeof window.pageYOffset === "number"
+        ? window.pageYOffset
+        : 0;
+
     var moved = col.items.splice(fromIdx, 1)[0];
     col.items.splice(toIdx, 0, moved);
     saveCollections(cols);
     syncCollectionControls();
     renderView(col.items, true, col.items.length);
+
+    var nextNode = out ? out.querySelector('[data-col-idx="' + toIdx + '"]') : null;
+    if (prevTop !== null && nextNode && nextNode.getBoundingClientRect) {
+      var nextTop = nextNode.getBoundingClientRect().top;
+      var delta = nextTop - prevTop;
+      if (Math.abs(delta) > 1) {
+        try {
+          window.scrollTo({ top: Math.max(0, prevScrollY + delta), behavior: "instant" });
+        } catch (e) {
+          window.scrollTo(0, Math.max(0, prevScrollY + delta));
+        }
+      }
+    }
+
+    if (nextNode && focusHint && focusHint.dir) {
+      var targetBtn = nextNode.querySelector('.move-btn[data-dir="' + focusHint.dir + '"]');
+      if (!targetBtn || targetBtn.disabled) {
+        var fallbackDir = focusHint.dir === "up" ? "down" : focusHint.dir === "down" ? "up" : "";
+        if (fallbackDir) {
+          targetBtn = nextNode.querySelector('.move-btn[data-dir="' + fallbackDir + '"]');
+        }
+      }
+      if (targetBtn && !targetBtn.disabled) {
+        focusElementWithoutScroll(targetBtn);
+      }
+    }
   }
 
   function getGridColumnsCount() {
@@ -1926,7 +1976,7 @@
           targetIdx = dir === "up" ? idx - 1 : idx + 1;
         }
         if (targetIdx >= 0 && targetIdx < totalCount && targetIdx !== idx) {
-          moveCollectionItem(activeView, idx, targetIdx);
+          moveCollectionItem(activeView, idx, targetIdx, { dir: dir, isCards: isCards });
         }
       });
       return b;
