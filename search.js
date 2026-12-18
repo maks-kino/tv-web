@@ -40,13 +40,6 @@
     "DECEMBER"
   ];
 
-  var RELATION_LABELS = {
-    SEQUEL: "Сиквел",
-    PREQUEL: "Приквел",
-    REMAKE: "Ремейк",
-    UNKNOWN: "Связанное"
-  };
-
   var fbAuth = null;
   var fbDb = null;
   var currentUser = null;
@@ -72,7 +65,6 @@
   var nextPageTimer = null;
   var filmDetailsCache = {};
   var seasonsCache = {};
-  var relationsCache = {};
   var seasonsQueue = [];
   var activeSeasonRequests = 0;
   var pointerDragState = null;
@@ -845,7 +837,7 @@
                   : Array.isArray(d.items)
                   ? d.items.length
                   : 0;
-              var label = total > 0 ? "Сезонов: " + pluralSeasons(total) : "";
+              var label = total > 0 ? pluralSeasons(total) : "";
               seasonsCache[id] = label;
               updateSeasonsBadgesDom(id, label);
             } catch (e) {}
@@ -877,7 +869,7 @@
       if (seasonsCache[id]) {
         div.textContent = seasonsCache[id];
       } else {
-        div.textContent = "Сезоны: загрузка...";
+        div.textContent = "Загрузка сезонов...";
         seasonsQueue.push({ filmId: id });
         pumpSeasonsQueue();
       }
@@ -1123,97 +1115,6 @@
     }
   }
 
-  function renderFranchiseList(items) {
-    var block = el("info-franchise-block");
-    var list = el("info-franchise-list");
-    if (!block || !list) {
-      return;
-    }
-    list.innerHTML = "";
-    if (!Array.isArray(items) || !items.length) {
-      block.classList.remove("visible");
-      return;
-    }
-    for (var i = 0; i < items.length; i++) {
-      (function (rel) {
-        var name = hasText(rel.nameRu)
-          ? String(rel.nameRu).trim()
-          : hasText(rel.nameEn)
-          ? String(rel.nameEn).trim()
-          : String(rel.nameOriginal || "Часть франшизы").trim();
-        var relId = rel.filmId ? String(rel.filmId).trim() : "";
-        var relType = RELATION_LABELS[rel.relationType] || "Франшиза";
-        var poster = hasText(rel.posterUrlPreview)
-          ? String(rel.posterUrlPreview).trim()
-          : hasText(rel.posterUrl)
-          ? String(rel.posterUrl).trim()
-          : "";
-
-        var row = document.createElement("div");
-        row.className = "franchise-item";
-
-        if (hasText(poster)) {
-          var img = document.createElement("img");
-          img.className = "franchise-thumb";
-          img.src = poster;
-          img.alt = name;
-          img.loading = "lazy";
-          row.appendChild(img);
-        }
-
-        var meta = document.createElement("div");
-        meta.className = "franchise-meta";
-
-        var titleEl = document.createElement("div");
-        titleEl.className = "franchise-name";
-        titleEl.textContent = name;
-        titleEl.title = name;
-        meta.appendChild(titleEl);
-
-        var roleEl = document.createElement("div");
-        roleEl.className = "franchise-role";
-        roleEl.textContent = relType;
-        meta.appendChild(roleEl);
-
-        var links = document.createElement("div");
-        links.className = "franchise-links";
-
-        var watchA = document.createElement("a");
-        watchA.className = "franchise-link-btn";
-        watchA.target = "_blank";
-        watchA.rel = "noopener noreferrer";
-        watchA.textContent = "Смотреть";
-        watchA.href = relId
-          ? toCx(FILM_CX + encodeURIComponent(relId) + "/")
-          : toCx(QUERY_CX + encodeURIComponent(name));
-        links.appendChild(watchA);
-
-        if (relId) {
-          var infoB = document.createElement("button");
-          infoB.type = "button";
-          infoB.className = "franchise-info-btn";
-          infoB.textContent = "i";
-          infoB.addEventListener("click", function () {
-            openInfoModal({
-              filmId: relId,
-              title: name,
-              subtitle: relType,
-              poster: poster,
-              category: "Фильм",
-              isSeries: false
-            });
-          });
-          links.appendChild(infoB);
-        }
-
-        meta.appendChild(links);
-        row.appendChild(meta);
-        list.appendChild(row);
-      })(items[i]);
-    }
-    block.classList.add("visible");
-  }
-
   function openInfoModal(item) {
     if (!item) {
       return;
@@ -1360,34 +1261,6 @@
           }
         };
         xhr.send();
-      }
-
-      if (!item.isSeries) {
-        if (relationsCache[id]) {
-          renderFranchiseList(relationsCache[id]);
-        } else {
-          var relXhr = new XMLHttpRequest();
-          relXhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id) + "/sequels_and_relations", true);
-          relXhr.setRequestHeader("X-API-KEY", getApiKey());
-          relXhr.setRequestHeader("Content-Type", "application/json");
-          relXhr.timeout = 10000;
-          relXhr.onreadystatechange = function () {
-            if (relXhr.readyState !== 4) {
-              return;
-            }
-            if (relXhr.status >= 200 && relXhr.status < 300) {
-              try {
-                var relList = JSON.parse(relXhr.responseText);
-                var arr = Array.isArray(relList) ? relList : [];
-                relationsCache[id] = arr;
-                if (backdrop.classList.contains("open")) {
-                  renderFranchiseList(arr);
-                }
-              } catch (e) {}
-            }
-          };
-          relXhr.send();
-        }
       }
     }
   }
