@@ -54,6 +54,8 @@
   var lastSearchTotalCount = 0;
   var lastSearchQuery = "";
   var feedMode = "search"; // "search" | "premieres" | "popular"
+  var popularStartPage = 1;
+  var premieresMonthOffset = 0;
   var currentPage = 1;
   var totalPages = 1;
   var lastRawCount = 0;
@@ -770,6 +772,25 @@
     var rawId = hasText(f.filmId) ? f.filmId : hasText(f.kinopoiskId) ? f.kinopoiskId : "";
     var filmId = hasText(rawId) ? String(rawId).trim() : "";
 
+    var poster = hasText(f.posterUrlPreview)
+      ? String(f.posterUrlPreview).trim()
+      : hasText(f.posterUrl)
+      ? String(f.posterUrl).trim()
+      : "";
+
+    // Отсекаем явный мусор из лент «Популярное» (без постера и без рейтинга/года)
+    if (feedMode === "popular" && !poster && !rating && !rawYear) {
+      return null;
+    }
+
+    // В «Новинках» отсекаем явный старый архив старше 2023 года, если API подмешивает старые фильмы
+    if (feedMode === "premieres" && rawYear) {
+      var yNum = parseInt(rawYear, 10);
+      if (!isNaN(yNum) && yNum < 2023) {
+        return null;
+      }
+    }
+
     var item = {
       filmId: filmId,
       title: title,
@@ -782,11 +803,7 @@
       countries: countriesText,
       description: hasText(f.description) ? String(f.description).trim() : "",
       slogan: hasText(f.slogan) ? String(f.slogan).trim() : "",
-      poster: hasText(f.posterUrlPreview)
-        ? String(f.posterUrlPreview).trim()
-        : hasText(f.posterUrl)
-        ? String(f.posterUrl).trim()
-        : "",
+      poster: poster,
       isSeries: isSer,
       url: ""
     };
@@ -1050,14 +1067,21 @@
     if (!grid) {
       return 1;
     }
-    var style = window.getComputedStyle ? window.getComputedStyle(grid) : null;
-    if (style && style.gridTemplateColumns) {
-      var cols = style.gridTemplateColumns.split(" ").filter(hasText);
-      if (cols.length > 0) {
-        return cols.length;
+    var cards = grid.querySelectorAll(".kp-card");
+    if (!cards || cards.length < 2) {
+      return 1;
+    }
+    var firstTop = cards[0].getBoundingClientRect().top;
+    var colsCount = 0;
+    for (var i = 0; i < cards.length; i++) {
+      var top = cards[i].getBoundingClientRect().top;
+      if (Math.abs(top - firstTop) <= 8) {
+        colsCount++;
+      } else {
+        break;
       }
     }
-    return 4;
+    return colsCount > 0 ? colsCount : 1;
   }
 
   function openCollectionPicker(anchorBtn, item) {
@@ -1836,8 +1860,9 @@
   function buildEndpointUrl(page) {
     if (feedMode === "premieres") {
       var now = new Date();
-      var year = now.getFullYear();
-      var monthName = MONTHS_RU[now.getMonth()] || "DECEMBER";
+      var d = new Date(now.getFullYear(), now.getMonth() - premieresMonthOffset, 1);
+      var year = d.getFullYear();
+      var monthName = MONTHS_RU[d.getMonth()] || "DECEMBER";
       return (
         API_PREMIERES_URL +
         "?year=" +
@@ -1847,10 +1872,11 @@
       );
     }
     if (feedMode === "popular") {
+      var apiPage = popularStartPage + (page - 1);
       return (
         API_COLLECTIONS_URL +
         "?type=TOP_POPULAR_ALL&page=" +
-        encodeURIComponent(String(page))
+        encodeURIComponent(String(apiPage))
       );
     }
     return (
@@ -1937,7 +1963,7 @@
                 : data && typeof data.totalPages === "number" && data.totalPages > 0
                 ? data.totalPages
                 : 1;
-            totalPages = pCount;
+            totalPages = Math.max(1, pCount - (popularStartPage - 1));
           }
 
           var prevLen = lastSearchRows.length;
@@ -1948,7 +1974,9 @@
               ? data.total
               : 0;
 
-          if (apiTotal > 0) {
+          if (feedMode === "premieres") {
+            lastSearchTotalCount = mapped.length;
+          } else if (apiTotal > 0) {
             lastSearchTotalCount = apiTotal;
           } else if (!appendMode) {
             lastSearchTotalCount = mapped.length;
@@ -2007,6 +2035,11 @@
       clearTimeout(nextPageTimer);
       nextPageTimer = null;
     }
+    if (feedMode === "premieres" && activeView === "search") {
+      premieresMonthOffset = (premieresMonthOffset + 1) % 3;
+    } else {
+      premieresMonthOffset = 0;
+    }
     feedMode = "premieres";
     lastSearchQuery = "";
     currentPage = 1;
@@ -2019,6 +2052,11 @@
     if (nextPageTimer) {
       clearTimeout(nextPageTimer);
       nextPageTimer = null;
+    }
+    if (feedMode === "popular" && activeView === "search") {
+      popularStartPage = (popularStartPage % 5) + 1;
+    } else {
+      popularStartPage = 1;
     }
     feedMode = "popular";
     lastSearchQuery = "";
