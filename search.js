@@ -1,8 +1,10 @@
 (function () {
   "use strict";
 
-  var API_KEY = "5144d590-c85e-4fc3-84c4-1ec65ebb22d8";
-  var OLD_KEY = "24113479-083d-4292-a370-264e3e33d827";
+  var API_KEYS = [
+    "5144d590-c85e-4fc3-84c4-1ec65ebb22d8",
+    "24113479-083d-4292-a370-264e3e33d827"
+  ];
   var API_SEARCH_URL = "https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword";
   var API_PREMIERES_URL = "https://kinopoiskapiunofficial.tech/api/v2.2/films/premieres";
   var API_COLLECTIONS_URL = "https://kinopoiskapiunofficial.tech/api/v2.2/films/collections";
@@ -12,8 +14,14 @@
   var SERIES_CX = "https://www.kinopoisk.cx/series/";
   var QUERY_CX = "https://www.kinopoisk.cx/index.php?kp_query=";
 
-  var STORAGE_KEY = "kp_unofficial_api_key";
+  var STORAGE_KEYS_LIST = "kp_unofficial_api_keys_v1";
+  var STORAGE_KEY_INDEX = "kp_unofficial_api_key_idx_v1";
+  var CACHE_DETAILS_KEY = "kp_tv_cache_details_v1";
+  var CACHE_SEASONS_KEY = "kp_tv_cache_seasons_v1";
   var GUEST_PROFILE_KEY = "kp_tv_guest_profile_v1";
+
+  var DETAILS_TTL_MS = 48 * 60 * 60 * 1000; // 48 часов
+  var SEASONS_TTL_MS = 24 * 60 * 60 * 1000; // 24 часа
 
   var FIREBASE_CONFIG = {
     apiKey: "AIzaSyAOQMDfsJm__BVXjEz97GHcflWPkL_fj6M",
@@ -54,6 +62,7 @@
   var lastSearchTotalCount = 0;
   var lastSearchQuery = "";
   var feedMode = "search"; // "search" | "premieres" | "popular"
+  var sortMode = "default"; // "default" | "year_desc" | "year_asc" | "category" | "rating_desc" | "rating_asc"
   var popularStartPage = 1;
   var premieresMonthOffset = 0;
   var currentPage = 1;
@@ -67,9 +76,8 @@
   var nextPageTimer = null;
   var filmDetailsCache = {};
   var seasonsCache = {};
-  var seasonsQueue = [];
-  var activeSeasonRequests = 0;
   var pointerDragState = null;
+  var activeKeyIndex = 0;
 
   function el(id) {
     return document.getElementById(id);
@@ -77,6 +85,174 @@
 
   function hasText(v) {
     return v !== undefined && v !== null && String(v).trim() !== "";
+  }
+
+  function loadJsonStorage(key, fallback) {
+    try {
+      if (window.localStorage) {
+        var raw = window.localStorage.getItem(key);
+        if (hasText(raw)) {
+          return JSON.parse(raw);
+        }
+      }
+    } catch (e) {}
+    return fallback;
+  }
+
+  function saveJsonStorage(key, value) {
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(key, JSON.stringify(value));
+      }
+    } catch (e) {}
+  }
+
+  function initPersistentCaches() {
+    var now = new Date().getTime();
+    var rawDetails = loadJsonStorage(CACHE_DETAILS_KEY, {});
+    if (rawDetails && typeof rawDetails === "object") {
+      Object.keys(rawDetails).forEach(function (id) {
+        var entry = rawDetails[id];
+        if (entry && entry.ts && now - entry.ts < DETAILS_TTL_MS && entry.data) {
+          filmDetailsCache[id] = entry.data;
+        }
+      });
+    }
+    var rawSeasons = loadJsonStorage(CACHE_SEASONS_KEY, {});
+    if (rawSeasons && typeof rawSeasons === "object") {
+      Object.keys(rawSeasons).forEach(function (id) {
+        var entry = rawSeasons[id];
+        if (entry && entry.ts && now - entry.ts < SEASONS_TTL_MS && hasText(entry.label)) {
+          seasonsCache[id] = entry.label;
+        }
+      });
+    }
+  }
+
+  function persistDetailCache(id, detail) {
+    filmDetailsCache[id] = detail;
+    var store = loadJsonStorage(CACHE_DETAILS_KEY, {});
+    if (!store || typeof store !== "object") {
+      store = {};
+    }
+    store[id] = { ts: new Date().getTime(), data: detail };
+    var keys = Object.keys(store);
+    if (keys.length > 250) {
+      keys.sort(function (a, b) {
+        return (store[a].ts || 0) - (store[b].ts || 0);
+      });
+      for (var i = 0; i < keys.length - 250; i++) {
+        delete store[keys[i]];
+      }
+    }
+    saveJsonStorage(CACHE_DETAILS_KEY, store);
+  }
+
+  function persistSeasonCache(id, label) {
+    seasonsCache[id] = label;
+    var store = loadJsonStorage(CACHE_SEASONS_KEY, {});
+    if (!store || typeof store !== "object") {
+      store = {};
+    }
+    store[id] = { ts: new Date().getTime(), label: label };
+    var keys = Object.keys(store);
+    if (keys.length > 300) {
+      keys.sort(function (a, b) {
+        return (store[a].ts || 0) - (store[b].ts || 0);
+      });
+      for (var i = 0; i < keys.length - 300; i++) {
+        delete store[keys[i]];
+      }
+    }
+    saveJsonStorage(CACHE_SEASONS_KEY, store);
+  }
+
+  function getApiKeysPool() {
+    var stored = loadJsonStorage(STORAGE_KEYS_LIST, null);
+    var pool = [];
+    if (Array.isArray(stored) && stored.length) {
+      for (var i = 0; i < stored.length; i++) {
+        if (hasText(stored[i])) {
+          pool.push(String(stored[i]).trim());
+        }
+      }
+    }
+    if (!pool.length) {
+      pool = API_KEYS.slice();
+    }
+    return pool;
+  }
+
+  function getCurrentApiKey() {
+    var pool = getApiKeysPool();
+    var savedIdx = parseInt(loadJsonStorage(STORAGE_KEY_INDEX, "0"), 10);
+    if (!isNaN(savedIdx) && savedIdx >= 0 && savedIdx < pool.length) {
+      activeKeyIndex = savedIdx;
+    } else {
+      activeKeyIndex = 0;
+    }
+    return pool[activeKeyIndex] || API_KEYS[0];
+  }
+
+  function rotateApiKey() {
+    var pool = getApiKeysPool();
+    if (pool.length <= 1) {
+      return false;
+    }
+    activeKeyIndex = (activeKeyIndex + 1) % pool.length;
+    saveJsonStorage(STORAGE_KEY_INDEX, String(activeKeyIndex));
+    return true;
+  }
+
+  function apiRequestJson(url, timeoutMs, onSuccess, onFail, attempt) {
+    var tryNum = attempt || 0;
+    var pool = getApiKeysPool();
+    var key = pool[activeKeyIndex % pool.length] || API_KEYS[0];
+
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", url, true);
+    xhr.setRequestHeader("X-API-KEY", key);
+    xhr.setRequestHeader("Content-Type", "application/json");
+    xhr.timeout = timeoutMs || 12000;
+
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) {
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          var parsed = JSON.parse(xhr.responseText);
+          if (onSuccess) {
+            onSuccess(parsed);
+          }
+        } catch (e) {
+          if (onFail) {
+            onFail(e);
+          }
+        }
+        return;
+      }
+      if ((xhr.status === 402 || xhr.status === 429) && tryNum + 1 < pool.length) {
+        rotateApiKey();
+        apiRequestJson(url, timeoutMs, onSuccess, onFail, tryNum + 1);
+        return;
+      }
+      if (onFail) {
+        onFail(new Error("HTTP " + xhr.status));
+      }
+    };
+
+    xhr.ontimeout = function () {
+      if (onFail) {
+        onFail(new Error("timeout"));
+      }
+    };
+    xhr.onerror = function () {
+      if (onFail) {
+        onFail(new Error("network"));
+      }
+    };
+    xhr.send();
   }
 
   function detectMobileDevice() {
@@ -195,21 +371,14 @@
   }
 
   function loadGuestProfile() {
-    try {
-      if (window.localStorage) {
-        var raw = window.localStorage.getItem(GUEST_PROFILE_KEY);
-        if (hasText(raw)) {
-          var p = JSON.parse(raw);
-          if (p && typeof p === "object") {
-            return {
-              collections: Array.isArray(p.collections) ? p.collections : [],
-              viewMode: p.viewMode === "cards" ? "cards" : "list",
-              lastCollectionId: hasText(p.lastCollectionId) ? String(p.lastCollectionId) : ""
-            };
-          }
-        }
-      }
-    } catch (e) {}
+    var p = loadJsonStorage(GUEST_PROFILE_KEY, null);
+    if (p && typeof p === "object") {
+      return {
+        collections: Array.isArray(p.collections) ? p.collections : [],
+        viewMode: p.viewMode === "cards" ? "cards" : "list",
+        lastCollectionId: hasText(p.lastCollectionId) ? String(p.lastCollectionId) : ""
+      };
+    }
     return {
       collections: [],
       viewMode: "list",
@@ -218,11 +387,7 @@
   }
 
   function saveGuestProfile(prof) {
-    try {
-      if (window.localStorage) {
-        window.localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(prof));
-      }
-    } catch (e) {}
+    saveJsonStorage(GUEST_PROFILE_KEY, prof);
   }
 
   function persistProfileState() {
@@ -384,20 +549,6 @@
     fbAuth.signOut().catch(function (err) {
       setAuthMessage(err && err.code ? err.code : "Ошибка выхода", false);
     });
-  }
-
-  function getApiKey() {
-    try {
-      if (window.localStorage) {
-        var saved = window.localStorage.getItem(STORAGE_KEY);
-        if (!hasText(saved) || String(saved).trim() === OLD_KEY) {
-          window.localStorage.setItem(STORAGE_KEY, API_KEY);
-          return API_KEY;
-        }
-        return String(saved).trim();
-      }
-    } catch (e) {}
-    return API_KEY;
   }
 
   function loadCollections() {
@@ -565,6 +716,138 @@
     }
   }
 
+  function getSortOptionsForCurrentContext() {
+    var isCollection = activeView !== "search";
+    var isSearch = !isCollection && feedMode === "search";
+    var opts = [
+      { value: "default", label: isCollection ? "Порядок: свой" : "Сортировка: по умолчанию" },
+      { value: "year_desc", label: "Год: новые → старые" },
+      { value: "year_asc", label: "Год: старые → новые" },
+      { value: "category", label: "Категория: Фильм / Сериал / Мультфильм" }
+    ];
+    if (isSearch) {
+      opts.push({ value: "rating_desc", label: "Рейтинг: высокий → низкий" });
+      opts.push({ value: "rating_asc", label: "Рейтинг: низкий → высокий" });
+    }
+    return opts;
+  }
+
+  function syncSortControl() {
+    var toolbar = el("results-toolbar");
+    if (!toolbar) {
+      return;
+    }
+    var opts = getSortOptionsForCurrentContext();
+    var validValues = {};
+    for (var i = 0; i < opts.length; i++) {
+      validValues[opts[i].value] = true;
+    }
+    if (!validValues[sortMode]) {
+      sortMode = "default";
+    }
+
+    var sel = el("sort-select");
+    if (!sel) {
+      sel = document.createElement("select");
+      sel.id = "sort-select";
+      sel.className = "sort-select";
+      sel.setAttribute("aria-label", "Сортировка");
+      sel.addEventListener("change", function () {
+        sortMode = sel.value || "default";
+        if (activeView === "search") {
+          renderView(lastSearchRows, false, lastSearchTotalCount);
+          scheduleNextPageCheck(80);
+        } else {
+          var cols = loadCollections();
+          var col = findCollection(cols, activeView);
+          var items = col && Array.isArray(col.items) ? col.items : [];
+          renderView(items, true, items.length);
+        }
+      });
+      toolbar.appendChild(sel);
+    }
+
+    sel.innerHTML = "";
+    for (var j = 0; j < opts.length; j++) {
+      var o = document.createElement("option");
+      o.value = opts[j].value;
+      o.textContent = opts[j].label;
+      if (opts[j].value === sortMode) {
+        o.selected = true;
+      }
+      sel.appendChild(o);
+    }
+  }
+
+  function parseYearNum(item) {
+    var y = item && hasText(item.year) ? parseInt(String(item.year).replace(/\D/g, ""), 10) : NaN;
+    return isNaN(y) ? -1 : y;
+  }
+
+  function parseRatingNum(item) {
+    if (!item || !hasText(item.rating)) {
+      return -1;
+    }
+    var s = String(item.rating).replace("%", "").replace(",", ".").trim();
+    var n = parseFloat(s);
+    return isNaN(n) ? -1 : n;
+  }
+
+  function categoryRank(item) {
+    var cat = item ? item.category : "";
+    if (cat === "Фильм") {
+      return 1;
+    }
+    if (cat === "Сериал") {
+      return 2;
+    }
+    if (cat === "Мультфильм") {
+      return 3;
+    }
+    return 9;
+  }
+
+  function getSortedRows(rows, isCollectionMode) {
+    var list = Array.isArray(rows) ? rows.slice() : [];
+    if (sortMode === "default") {
+      return list;
+    }
+    list.sort(function (a, b) {
+      if (sortMode === "year_desc") {
+        return parseYearNum(b) - parseYearNum(a);
+      }
+      if (sortMode === "year_asc") {
+        var ya = parseYearNum(a);
+        var yb = parseYearNum(b);
+        if (ya === -1 && yb === -1) return 0;
+        if (ya === -1) return 1;
+        if (yb === -1) return -1;
+        return ya - yb;
+      }
+      if (sortMode === "category") {
+        var diff = categoryRank(a) - categoryRank(b);
+        if (diff !== 0) return diff;
+        return parseYearNum(b) - parseYearNum(a);
+      }
+      if (sortMode === "rating_desc") {
+        return parseRatingNum(b) - parseRatingNum(a);
+      }
+      if (sortMode === "rating_asc") {
+        var ra = parseRatingNum(a);
+        var rb = parseRatingNum(b);
+        if (ra === -1 && rb === -1) return 0;
+        if (ra === -1) return 1;
+        if (rb === -1) return -1;
+        return ra - rb;
+      }
+      return 0;
+    });
+    if (isCollectionMode) {
+      return list;
+    }
+    return list;
+  }
+
   function updateResultsToolbar(displayTotal, hasItems) {
     var toolbar = el("results-toolbar");
     var box = el("results-count");
@@ -581,6 +864,7 @@
     }
     syncViewModeButtons();
     syncFeedButtons();
+    syncSortControl();
   }
 
   function toggleNewColInput() {
@@ -714,7 +998,8 @@
 
   function mapRawRecord(f) {
     f = f || {};
-    var title = hasText(f.nameRu)
+    var hasRuTitle = hasText(f.nameRu);
+    var title = hasRuTitle
       ? String(f.nameRu).trim()
       : hasText(f.nameEn)
       ? String(f.nameEn).trim()
@@ -778,16 +1063,21 @@
       ? String(f.posterUrl).trim()
       : "";
 
-    // Отсекаем явный мусор из лент «Популярное» (без постера и без рейтинга/года)
-    if (feedMode === "popular" && !poster && !rating && !rawYear) {
-      return null;
+    if (feedMode === "popular") {
+      if (!poster || !hasRuTitle || !rating) {
+        return null;
+      }
     }
 
-    // В «Новинках» отсекаем явный старый архив старше 2023 года, если API подмешивает старые фильмы
-    if (feedMode === "premieres" && rawYear) {
-      var yNum = parseInt(rawYear, 10);
-      if (!isNaN(yNum) && yNum < 2023) {
+    if (feedMode === "premieres") {
+      if (!poster || !hasRuTitle) {
         return null;
+      }
+      if (rawYear) {
+        var yNum = parseInt(rawYear, 10);
+        if (!isNaN(yNum) && yNum < 2023) {
+          return null;
+        }
       }
     }
 
@@ -838,82 +1128,6 @@
       }
     }
     return rows;
-  }
-
-  function updateSeasonsBadgesDom(filmId, text) {
-    var nodes = document.querySelectorAll('[data-seasons-id="' + filmId + '"]');
-    for (var i = 0; i < nodes.length; i++) {
-      nodes[i].textContent = text;
-    }
-  }
-
-  function pumpSeasonsQueue() {
-    while (activeSeasonRequests < 3 && seasonsQueue.length > 0) {
-      var job = seasonsQueue.shift();
-      var filmId = job.filmId;
-      if (seasonsCache[filmId]) {
-        updateSeasonsBadgesDom(filmId, seasonsCache[filmId]);
-        continue;
-      }
-      activeSeasonRequests++;
-      (function (id) {
-        var xhr = new XMLHttpRequest();
-        xhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id) + "/seasons", true);
-        xhr.setRequestHeader("X-API-KEY", getApiKey());
-        xhr.setRequestHeader("Content-Type", "application/json");
-        xhr.timeout = 10000;
-        xhr.onreadystatechange = function () {
-          if (xhr.readyState !== 4) {
-            return;
-          }
-          activeSeasonRequests--;
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              var d = JSON.parse(xhr.responseText) || {};
-              var total =
-                typeof d.total === "number" && d.total > 0
-                  ? d.total
-                  : Array.isArray(d.items)
-                  ? d.items.length
-                  : 0;
-              var label = total > 0 ? pluralSeasons(total) : "";
-              seasonsCache[id] = label;
-              updateSeasonsBadgesDom(id, label);
-            } catch (e) {}
-          }
-          pumpSeasonsQueue();
-        };
-        xhr.ontimeout = function () {
-          activeSeasonRequests--;
-          pumpSeasonsQueue();
-        };
-        xhr.onerror = function () {
-          activeSeasonRequests--;
-          pumpSeasonsQueue();
-        };
-        xhr.send();
-      })(filmId);
-    }
-  }
-
-  function createSeasonsLine(item) {
-    if (!item || !item.isSeries) {
-      return null;
-    }
-    var div = document.createElement("div");
-    div.className = "seasons-line";
-    var id = hasText(item.filmId) && /^\d+$/.test(String(item.filmId).trim()) ? String(item.filmId).trim() : "";
-    if (id) {
-      div.setAttribute("data-seasons-id", id);
-      if (seasonsCache[id]) {
-        div.textContent = seasonsCache[id];
-      } else {
-        div.textContent = "Загрузка сезонов...";
-        seasonsQueue.push({ filmId: id });
-        pumpSeasonsQueue();
-      }
-    }
-    return div;
   }
 
   function closePicker() {
@@ -1084,6 +1298,26 @@
     return colsCount > 0 ? colsCount : 1;
   }
 
+  function syncReorderButtonsForGrid() {
+    var grid = document.querySelector(".kp-cards-grid");
+    if (!grid) {
+      return;
+    }
+    var cards = grid.querySelectorAll(".kp-card");
+    var total = cards.length;
+    var colsCount = getGridColumnsCount();
+    for (var i = 0; i < total; i++) {
+      var upBtn = cards[i].querySelector('.move-btn[data-dir="up"]');
+      var downBtn = cards[i].querySelector('.move-btn[data-dir="down"]');
+      if (upBtn) {
+        upBtn.disabled = i - colsCount < 0;
+      }
+      if (downBtn) {
+        downBtn.disabled = i + colsCount >= total;
+      }
+    }
+  }
+
   function openCollectionPicker(anchorBtn, item) {
     if (isItemInAnyCollection(item)) {
       return;
@@ -1181,9 +1415,22 @@
       franchiseBlock.classList.remove("visible");
     }
 
-    if (titleEl) {
-      titleEl.textContent = item.title || "Без названия";
+    var id = hasText(item.filmId) && /^\d+$/.test(String(item.filmId).trim()) ? String(item.filmId).trim() : "";
+    var seasonsLabel = id && seasonsCache[id] ? seasonsCache[id] : "";
+
+    function applyModalTitle(seasonsText) {
+      var baseTitle = item.title || "Без названия";
+      if (titleEl) {
+        if (item.category === "Сериал" && hasText(seasonsText)) {
+          titleEl.textContent = baseTitle + " (" + seasonsText + ")";
+        } else {
+          titleEl.textContent = baseTitle;
+        }
+      }
     }
+
+    applyModalTitle(seasonsLabel);
+
     if (subEl) {
       subEl.textContent = item.subtitle || "";
     }
@@ -1197,7 +1444,7 @@
       }
     }
 
-    function renderDetails(detail) {
+    function renderDetails(detail, finished) {
       var tags = [];
       if (hasText(item.year) && item.year !== "—") {
         tags.push(item.year);
@@ -1242,7 +1489,7 @@
       if (descEl) {
         if (hasText(desc)) {
           renderParagraphs(descEl, desc);
-        } else if (hasText(item.filmId)) {
+        } else if (!finished && hasText(item.filmId)) {
           renderParagraphs(descEl, "Загрузка подробного описания...");
         } else {
           renderParagraphs(descEl, "Подробное описание для этого элемента недоступно.");
@@ -1250,63 +1497,84 @@
       }
     }
 
-    renderDetails(null);
+    renderDetails(null, false);
     backdrop.classList.add("open");
 
-    if (hasText(item.filmId) && /^\d+$/.test(String(item.filmId).trim())) {
-      var id = String(item.filmId).trim();
+    if (id) {
       if (filmDetailsCache[id]) {
-        renderDetails(filmDetailsCache[id]);
+        renderDetails(filmDetailsCache[id], true);
       } else {
-        var xhr = new XMLHttpRequest();
-        xhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id), true);
-        xhr.setRequestHeader("X-API-KEY", getApiKey());
-        xhr.setRequestHeader("Content-Type", "application/json");
-        xhr.timeout = 10000;
-        xhr.onreadystatechange = function () {
-          if (xhr.readyState !== 4) {
-            return;
-          }
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              var d = JSON.parse(xhr.responseText) || {};
-              var detail = {
-                slogan: hasText(d.slogan) ? String(d.slogan).trim() : "",
-                description: hasText(d.description)
-                  ? String(d.description).trim()
-                  : hasText(d.shortDescription)
-                  ? String(d.shortDescription).trim()
+        apiRequestJson(
+          API_FILM_DETAIL_URL + encodeURIComponent(id),
+          10000,
+          function (d) {
+            var data = d || {};
+            var detail = {
+              slogan: hasText(data.slogan) ? String(data.slogan).trim() : "",
+              description: hasText(data.description)
+                ? String(data.description).trim()
+                : hasText(data.shortDescription)
+                ? String(data.shortDescription).trim()
+                : "",
+              rating:
+                data.ratingKinopoisk !== undefined && data.ratingKinopoisk !== null
+                  ? String(data.ratingKinopoisk)
                   : "",
-                rating:
-                  d.ratingKinopoisk !== undefined && d.ratingKinopoisk !== null
-                    ? String(d.ratingKinopoisk)
-                    : "",
-                duration: formatDuration(d.editorAnnotation || d.filmLength),
-                genres: Array.isArray(d.genres)
-                  ? d.genres
-                      .map(function (g) {
-                        return g && g.genre ? String(g.genre).trim() : "";
-                      })
-                      .filter(hasText)
-                      .join(", ")
-                  : "",
-                countries: Array.isArray(d.countries)
-                  ? d.countries
-                      .map(function (c) {
-                        return c && c.country ? String(c.country).trim() : "";
-                      })
-                      .filter(hasText)
-                      .join(", ")
-                  : ""
-              };
-              filmDetailsCache[id] = detail;
+              duration: formatDuration(data.editorAnnotation || data.filmLength),
+              genres: Array.isArray(data.genres)
+                ? data.genres
+                    .map(function (g) {
+                      return g && g.genre ? String(g.genre).trim() : "";
+                    })
+                    .filter(hasText)
+                    .join(", ")
+                : "",
+              countries: Array.isArray(data.countries)
+                ? data.countries
+                    .map(function (c) {
+                      return c && c.country ? String(c.country).trim() : "";
+                    })
+                    .filter(hasText)
+                    .join(", ")
+                : ""
+            };
+            persistDetailCache(id, detail);
+            if (backdrop.classList.contains("open")) {
+              renderDetails(detail, true);
+            }
+          },
+          function () {
+            if (backdrop.classList.contains("open")) {
+              renderDetails(null, true);
+            }
+          },
+          0
+        );
+      }
+
+      if (item.category === "Сериал" && !seasonsCache[id]) {
+        apiRequestJson(
+          API_FILM_DETAIL_URL + encodeURIComponent(id) + "/seasons",
+          10000,
+          function (d) {
+            var data = d || {};
+            var total =
+              typeof data.total === "number" && data.total > 0
+                ? data.total
+                : Array.isArray(data.items)
+                ? data.items.length
+                : 0;
+            if (total > 0) {
+              var label = pluralSeasons(total);
+              persistSeasonCache(id, label);
               if (backdrop.classList.contains("open")) {
-                renderDetails(detail);
+                applyModalTitle(label);
               }
-            } catch (e) {}
-          }
-        };
-        xhr.send();
+            }
+          },
+          function () {},
+          0
+        );
       }
     }
   }
@@ -1363,29 +1631,56 @@
     var bar = document.createElement("div");
     bar.className = isCards ? "reorder-bar card-dirs" : "reorder-bar";
 
-    function makeMoveBtn(label, title, targetIdx) {
+    function makeMoveBtn(label, title, dir) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "move-btn";
+      b.setAttribute("data-dir", dir);
       b.textContent = label;
       b.title = title;
-      b.disabled = targetIdx < 0 || targetIdx >= totalCount;
+
+      if (dir === "left") {
+        b.disabled = idx - 1 < 0;
+      } else if (dir === "right") {
+        b.disabled = idx + 1 >= totalCount;
+      } else if (!isCards && dir === "up") {
+        b.disabled = idx - 1 < 0;
+      } else if (!isCards && dir === "down") {
+        b.disabled = idx + 1 >= totalCount;
+      }
+
       b.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        moveCollectionItem(activeView, idx, targetIdx);
+        var targetIdx = idx;
+        if (isCards) {
+          var colsCount = getGridColumnsCount();
+          if (dir === "left") {
+            targetIdx = idx - 1;
+          } else if (dir === "right") {
+            targetIdx = idx + 1;
+          } else if (dir === "up") {
+            targetIdx = idx - colsCount;
+          } else if (dir === "down") {
+            targetIdx = idx + colsCount;
+          }
+        } else {
+          targetIdx = dir === "up" ? idx - 1 : idx + 1;
+        }
+        if (targetIdx >= 0 && targetIdx < totalCount && targetIdx !== idx) {
+          moveCollectionItem(activeView, idx, targetIdx);
+        }
       });
       return b;
     }
 
     if (isCards) {
-      var colsCount = getGridColumnsCount();
-      bar.appendChild(makeMoveBtn("←", "Влево", idx - 1));
-      bar.appendChild(makeMoveBtn("→", "Вправо", idx + 1));
-      bar.appendChild(makeMoveBtn("↑", "Вверх", idx - colsCount));
-      bar.appendChild(makeMoveBtn("↓", "Вниз", idx + colsCount));
+      bar.appendChild(makeMoveBtn("←", "Влево", "left"));
+      bar.appendChild(makeMoveBtn("→", "Вправо", "right"));
+      bar.appendChild(makeMoveBtn("↑", "Вверх", "up"));
+      bar.appendChild(makeMoveBtn("↓", "Вниз", "down"));
     } else {
-      bar.appendChild(makeMoveBtn("↑", "Выше", idx - 1));
-      bar.appendChild(makeMoveBtn("↓", "Ниже", idx + 1));
+      bar.appendChild(makeMoveBtn("↑", "Выше", "up"));
+      bar.appendChild(makeMoveBtn("↓", "Ниже", "down"));
     }
     return bar;
   }
@@ -1597,10 +1892,6 @@
     tDiv.className = "title-cell";
     tDiv.textContent = item.title;
     tdTitle.appendChild(tDiv);
-    var seasonsEl = createSeasonsLine(item);
-    if (seasonsEl) {
-      tdTitle.appendChild(seasonsEl);
-    }
     tr.appendChild(tdTitle);
 
     var tdYear = document.createElement("td");
@@ -1659,10 +1950,6 @@
     tDiv.className = "kp-card-title";
     tDiv.textContent = item.title;
     titleBlock.appendChild(tDiv);
-    var seasonsEl = createSeasonsLine(item);
-    if (seasonsEl) {
-      titleBlock.appendChild(seasonsEl);
-    }
     card.appendChild(titleBlock);
 
     var posterWrap = document.createElement("div");
@@ -1728,6 +2015,9 @@
       for (var i = 0; i < newRows.length; i++) {
         grid.appendChild(buildCardElement(newRows[i], startIdx + i, isCollectionMode, totalCount));
       }
+      if (isCollectionMode) {
+        syncReorderButtonsForGrid();
+      }
       return;
     }
 
@@ -1749,10 +2039,10 @@
     viewMode = getEffectiveViewMode(viewMode);
     closePicker();
     out.innerHTML = "";
-    seasonsQueue = [];
-    var hasItems = Boolean(rows && rows.length > 0);
+    var sortedRows = getSortedRows(rows, isCollectionMode);
+    var hasItems = Boolean(sortedRows && sortedRows.length > 0);
     var totalToShow =
-      typeof displayTotal === "number" ? displayTotal : hasItems ? rows.length : 0;
+      typeof displayTotal === "number" ? displayTotal : hasItems ? sortedRows.length : 0;
     updateResultsToolbar(totalToShow, hasItems);
     if (!hasItems) {
       return;
@@ -1761,11 +2051,13 @@
     if (viewMode === "cards") {
       var grid = document.createElement("div");
       grid.className = "kp-cards-grid";
-      for (var c = 0; c < rows.length; c++) {
-        grid.appendChild(buildCardElement(rows[c], c, isCollectionMode, rows.length));
+      for (var c = 0; c < sortedRows.length; c++) {
+        grid.appendChild(buildCardElement(sortedRows[c], c, isCollectionMode, sortedRows.length));
       }
       out.appendChild(grid);
-      pumpSeasonsQueue();
+      if (isCollectionMode) {
+        syncReorderButtonsForGrid();
+      }
       return;
     }
 
@@ -1792,13 +2084,12 @@
     table.appendChild(thead);
 
     var tbody = document.createElement("tbody");
-    for (var i = 0; i < rows.length; i++) {
-      tbody.appendChild(buildTableRowElement(rows[i], i, isCollectionMode, rows.length));
+    for (var i = 0; i < sortedRows.length; i++) {
+      tbody.appendChild(buildTableRowElement(sortedRows[i], i, isCollectionMode, sortedRows.length));
     }
 
     table.appendChild(tbody);
     out.appendChild(table);
-    pumpSeasonsQueue();
   }
 
   function switchViewMode(nextMode) {
@@ -1925,94 +2216,77 @@
     isLoadingMore = true;
 
     var url = buildEndpointUrl(page);
-    var xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
-    xhr.setRequestHeader("X-API-KEY", getApiKey());
-    xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.timeout = 15000;
-
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState !== 4) {
-        return;
-      }
-      isLoadingMore = false;
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          var data = JSON.parse(xhr.responseText);
-          var rawList =
-            feedMode === "search"
-              ? data && Array.isArray(data.films)
-                ? data.films
-                : []
-              : data && Array.isArray(data.items)
-              ? data.items
-              : data && Array.isArray(data.films)
+    apiRequestJson(
+      url,
+      15000,
+      function (data) {
+        isLoadingMore = false;
+        var rawList =
+          feedMode === "search"
+            ? data && Array.isArray(data.films)
               ? data.films
-              : [];
+              : []
+            : data && Array.isArray(data.items)
+            ? data.items
+            : data && Array.isArray(data.films)
+            ? data.films
+            : [];
 
-          lastRawCount = rawList.length;
-          var mapped = feedMode === "search" ? mapSearchPayload(data) : mapFeedPayload(data);
+        lastRawCount = rawList.length;
+        var mapped = feedMode === "search" ? mapSearchPayload(data) : mapFeedPayload(data);
 
-          currentPage = page;
-          if (feedMode === "premieres") {
-            totalPages = 1;
-          } else {
-            var pCount =
-              data && typeof data.pagesCount === "number" && data.pagesCount > 0
-                ? data.pagesCount
-                : data && typeof data.totalPages === "number" && data.totalPages > 0
-                ? data.totalPages
-                : 1;
-            totalPages = Math.max(1, pCount - (popularStartPage - 1));
-          }
+        currentPage = page;
+        if (feedMode === "premieres") {
+          totalPages = 1;
+        } else {
+          var pCount =
+            data && typeof data.pagesCount === "number" && data.pagesCount > 0
+              ? data.pagesCount
+              : data && typeof data.totalPages === "number" && data.totalPages > 0
+              ? data.totalPages
+              : 1;
+          totalPages = Math.max(1, pCount - (popularStartPage - 1));
+        }
 
-          var prevLen = lastSearchRows.length;
-          var apiTotal =
-            data && typeof data.searchFilmsCountResult === "number" && data.searchFilmsCountResult >= 0
-              ? data.searchFilmsCountResult
-              : data && typeof data.total === "number" && data.total >= 0
-              ? data.total
-              : 0;
+        var prevLen = lastSearchRows.length;
+        var apiTotal =
+          data && typeof data.searchFilmsCountResult === "number" && data.searchFilmsCountResult >= 0
+            ? data.searchFilmsCountResult
+            : data && typeof data.total === "number" && data.total >= 0
+            ? data.total
+            : 0;
 
-          if (feedMode === "premieres") {
-            lastSearchTotalCount = mapped.length;
-          } else if (apiTotal > 0) {
-            lastSearchTotalCount = apiTotal;
-          } else if (!appendMode) {
-            lastSearchTotalCount = mapped.length;
-          } else if (mapped.length > 0 && lastSearchTotalCount < lastSearchRows.length + mapped.length) {
-            lastSearchTotalCount = lastSearchRows.length + mapped.length;
-          }
+        if (feedMode === "premieres") {
+          lastSearchTotalCount = mapped.length;
+        } else if (apiTotal > 0) {
+          lastSearchTotalCount = apiTotal;
+        } else if (!appendMode) {
+          lastSearchTotalCount = mapped.length;
+        } else if (mapped.length > 0 && lastSearchTotalCount < lastSearchRows.length + mapped.length) {
+          lastSearchTotalCount = lastSearchRows.length + mapped.length;
+        }
 
-          activeView = "search";
-          profileState.lastCollectionId = "";
-          persistProfileState();
-          syncCollectionControls();
+        activeView = "search";
+        profileState.lastCollectionId = "";
+        persistProfileState();
+        syncCollectionControls();
 
-          if (!appendMode) {
-            lastSearchRows = mapped;
-            renderView(lastSearchRows, false, lastSearchTotalCount);
-          } else if (mapped.length > 0) {
-            lastSearchRows = lastSearchRows.concat(mapped);
-            updateResultsToolbar(lastSearchTotalCount, lastSearchRows.length > 0);
-            appendRowsToView(mapped, prevLen, false);
-            pumpSeasonsQueue();
-          }
+        if (!appendMode) {
+          lastSearchRows = mapped;
+          renderView(lastSearchRows, false, lastSearchTotalCount);
+        } else if (mapped.length > 0) {
+          lastSearchRows = lastSearchRows.concat(mapped);
+          updateResultsToolbar(lastSearchTotalCount, lastSearchRows.length > 0);
+          appendRowsToView(mapped, prevLen, false);
+        }
 
-          scheduleNextPageCheck(150);
-        } catch (parseErr) {}
-      }
-    };
-
-    xhr.ontimeout = function () {
-      isLoadingMore = false;
-    };
-
-    xhr.onerror = function () {
-      isLoadingMore = false;
-    };
-
-    xhr.send();
+        scheduleNextPageCheck(150);
+      },
+      function () {
+        isLoadingMore = false;
+      },
+      0
+    );
   }
 
   function startSearch() {
@@ -2023,6 +2297,7 @@
     var inp = el("q");
     var q = inp ? String(inp.value || "").trim() : "";
     feedMode = "search";
+    sortMode = "default";
     lastSearchQuery = q;
     currentPage = 1;
     totalPages = 1;
@@ -2041,6 +2316,7 @@
       premieresMonthOffset = 0;
     }
     feedMode = "premieres";
+    sortMode = "default";
     lastSearchQuery = "";
     currentPage = 1;
     totalPages = 1;
@@ -2059,6 +2335,7 @@
       popularStartPage = 1;
     }
     feedMode = "popular";
+    sortMode = "default";
     lastSearchQuery = "";
     currentPage = 1;
     totalPages = 1;
@@ -2254,7 +2531,16 @@
     }
 
     window.addEventListener("scroll", loadNextSearchPageIfNeeded, { passive: true });
-    window.addEventListener("resize", loadNextSearchPageIfNeeded, { passive: true });
+    window.addEventListener(
+      "resize",
+      function () {
+        if (activeView !== "search" && getEffectiveViewMode(viewMode) === "cards") {
+          syncReorderButtonsForGrid();
+        }
+        loadNextSearchPageIfNeeded();
+      },
+      { passive: true }
+    );
     setupScrollObserver();
 
     document.addEventListener("keydown", function (ev) {
@@ -2285,6 +2571,8 @@
     if (document.body) {
       document.body.classList.toggle("is-mobile", isMob);
     }
+    initPersistentCaches();
+    getCurrentApiKey();
     syncClearQueryButton();
     var guestProf = loadGuestProfile();
     applyProfileAndRender(guestProf);
