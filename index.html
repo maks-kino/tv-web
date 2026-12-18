@@ -584,6 +584,10 @@
       transition: background-color 0.15s ease;
     }
 
+    .kp-table td:last-child {
+      text-align: center;
+    }
+
     .kp-table tr:last-child td {
       border-bottom: none;
     }
@@ -726,15 +730,29 @@
 
     .row-actions {
       display: flex;
-      gap: 8px;
+      flex-direction: column;
+      gap: 7px;
       align-items: center;
-      flex-wrap: wrap;
+      justify-content: center;
+      width: 100%;
     }
 
     .row-actions.col-stack {
-      flex-direction: column;
       align-items: stretch;
-      gap: 7px;
+    }
+
+    .row-actions:not(.col-stack) .watch-btn,
+    .row-actions:not(.col-stack) .col-action-slot,
+    .row-actions:not(.col-stack) .col-btn,
+    .row-actions:not(.col-stack) .saved-group {
+      width: 100%;
+      max-width: 172px;
+    }
+
+    .row-actions:not(.col-stack) .watch-btn,
+    .row-actions:not(.col-stack) .col-btn {
+      min-height: 36px;
+      padding: 8px 14px;
     }
 
     .info-btn {
@@ -811,19 +829,22 @@
       color: #ffffff;
       opacity: 1;
       cursor: default;
+      flex: 1 1 auto;
       min-width: 38px;
+      min-height: 36px;
       padding: 8px 10px;
       font-size: 15px;
     }
 
     .saved-group {
       display: inline-flex;
-      align-items: center;
+      align-items: stretch;
       gap: 5px;
     }
 
     .unsave-btn {
-      min-width: 34px;
+      min-width: 36px;
+      min-height: 36px;
       padding: 8px 9px;
       font-size: 15px;
       line-height: 1;
