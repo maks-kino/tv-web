@@ -81,6 +81,7 @@
   var nextPageTimer = null;
   var filmDetailsCache = {};
   var seasonsCache = {};
+  var detailHydrateInFlight = {};
   var pointerDragState = null;
   var activeKeyIndex = 0;
 
@@ -99,14 +100,85 @@
     var style = document.createElement("style");
     style.id = "kp-sort-arrows-style";
     style.textContent =
-      ".th-sort-btn{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;margin-left:4px;" +
+      "#auth-form-controls{min-width:420px;gap:8px;}" +
+      "#auth-email,#auth-pass{min-width:155px;width:165px;}" +
+      "#auth-status .auth-login-ok{color:#22c55e;font-weight:700;}" +
+      "#auth-msg{display:none !important;}" +
+      ".kp-search-inline-row{display:inline-flex;align-items:center;gap:8px;max-width:520px;width:100%;}" +
+      ".kp-search-input-box{position:relative;display:inline-flex;align-items:center;flex:1 1 auto;min-width:200px;}" +
+      ".kp-search-input-box #q{width:100%;max-width:none;padding-right:34px !important;}" +
+      ".kp-search-input-box #clear-q{position:absolute;right:8px;top:50%;transform:translateY(-50%);" +
+      "width:22px;height:22px;line-height:20px;padding:0;border-radius:50%;z-index:2;}" +
+      ".kp-feed-after-back{display:inline-flex;align-items:center;gap:8px;margin-left:8px;flex-wrap:wrap;}" +
+      ".th-header-stack{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;}" +
+      ".th-header-row{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;}" +
+      ".th-sort-btn{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:20px;padding:0 6px;" +
       "border-radius:6px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.06);" +
-      "color:#e6edf3;font-size:11px;line-height:1.1;cursor:pointer;vertical-align:middle;" +
-      "transition:background .15s,border-color .15s;}" +
+      "color:#e6edf3;font-size:11px;line-height:1;cursor:pointer;transition:background .15s,border-color .15s;}" +
       ".th-sort-btn:hover{background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.3);}" +
       ".th-sort-btn.active{background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#fff;font-weight:700;}" +
-      ".th-sort-cat{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}";
+      ".th-cat-active-label{font-size:10px;line-height:1.1;color:#38bdf8;white-space:nowrap;}" +
+      "@media (max-width:760px){#auth-form-controls{min-width:0;width:100%;}#auth-email,#auth-pass{width:100%;min-width:0;}.kp-search-inline-row{max-width:100%;}}";
     document.head.appendChild(style);
+  }
+
+  function layoutSearchAndFeedControls() {
+    var qInp = el("q");
+    var clearBtn = el("clear-q");
+    var goBtn = el("go");
+
+    if (qInp && goBtn) {
+      var host = el("kp-search-inline-row");
+      if (!host) {
+        host = document.createElement("div");
+        host.id = "kp-search-inline-row";
+        host.className = "kp-search-inline-row";
+        qInp.parentNode.insertBefore(host, qInp);
+      }
+      var inputBox = el("kp-search-input-box");
+      if (!inputBox) {
+        inputBox = document.createElement("div");
+        inputBox.id = "kp-search-input-box";
+        inputBox.className = "kp-search-input-box";
+        host.appendChild(inputBox);
+      }
+      if (qInp.parentNode !== inputBox) {
+        inputBox.appendChild(qInp);
+      }
+      if (clearBtn && clearBtn.parentNode !== inputBox) {
+        inputBox.appendChild(clearBtn);
+      }
+      if (goBtn.parentNode !== host) {
+        host.appendChild(goBtn);
+      }
+    }
+
+    var backBtn = el("back-search-btn");
+    var relBtn = el("new-releases-btn");
+    var popBtn = el("popular-btn");
+    var toolbar = el("results-toolbar");
+
+    if (relBtn && popBtn) {
+      var feedHost = el("kp-feed-after-back");
+      if (!feedHost) {
+        feedHost = document.createElement("span");
+        feedHost.id = "kp-feed-after-back";
+        feedHost.className = "kp-feed-after-back";
+      }
+      if (backBtn && backBtn.parentNode) {
+        if (backBtn.nextSibling !== feedHost) {
+          backBtn.parentNode.insertBefore(feedHost, backBtn.nextSibling);
+        }
+      } else if (toolbar && feedHost.parentNode !== toolbar) {
+        toolbar.appendChild(feedHost);
+      }
+      if (relBtn.parentNode !== feedHost) {
+        feedHost.appendChild(relBtn);
+      }
+      if (popBtn.parentNode !== feedHost) {
+        feedHost.appendChild(popBtn);
+      }
+    }
   }
 
   function loadJsonStorage(key, fallback) {
@@ -323,13 +395,8 @@
     if (!box) {
       return;
     }
-    box.textContent = text || "";
-    box.title = text || "";
-    if (isOk) {
-      box.classList.add("ok");
-    } else {
-      box.classList.remove("ok");
-    }
+    box.textContent = "";
+    box.classList.remove("ok");
   }
 
   function escapeHtml(str) {
@@ -369,7 +436,7 @@
     if (currentUser && hasText(currentUser.uid)) {
       var label = hasText(currentUser.email) ? currentUser.email : currentUser.uid;
       if (statusBox) {
-        statusBox.innerHTML = "<strong>" + escapeHtml(label) + "</strong>";
+        statusBox.innerHTML = '<span class="auth-login-ok">' + escapeHtml(label) + "</span>";
         statusBox.title = label;
       }
       if (formCtrl) {
@@ -432,9 +499,7 @@
           },
           { merge: true }
         )
-        .catch(function () {
-          setAuthMessage("Ошибка облака", false);
-        });
+        .catch(function () {});
     } else {
       saveGuestProfile(snapshot);
     }
@@ -494,7 +559,6 @@
         }
       })
       .catch(function () {
-        setAuthMessage("Ошибка загрузки", false);
         applyProfileAndRender(loadGuestProfile());
       });
   }
@@ -512,17 +576,13 @@
           currentUser = user || null;
           updateAuthUi();
           if (currentUser) {
-            setAuthMessage("Онлайн", true);
             loadUserCloudProfile(currentUser);
           } else {
-            setAuthMessage("", false);
             applyProfileAndRender(loadGuestProfile());
           }
         });
       }
-    } catch (err) {
-      setAuthMessage("Ошибка Firebase", false);
-    }
+    } catch (err) {}
   }
 
   function handleLogin() {
@@ -530,18 +590,10 @@
     var passInp = el("auth-pass");
     var email = emailInp ? String(emailInp.value || "").trim() : "";
     var pass = passInp ? String(passInp.value || "") : "";
-    if (!hasText(email) || !hasText(pass)) {
-      setAuthMessage("Нужны email и пароль", false);
+    if (!hasText(email) || !hasText(pass) || !fbAuth) {
       return;
     }
-    if (!fbAuth) {
-      setAuthMessage("Auth недоступен", false);
-      return;
-    }
-    setAuthMessage("Вход...", true);
-    fbAuth.signInWithEmailAndPassword(email, pass).catch(function (err) {
-      setAuthMessage(err && err.code ? err.code : "Ошибка входа", false);
-    });
+    fbAuth.signInWithEmailAndPassword(email, pass).catch(function () {});
   }
 
   function handleRegister() {
@@ -549,28 +601,17 @@
     var passInp = el("auth-pass");
     var email = emailInp ? String(emailInp.value || "").trim() : "";
     var pass = passInp ? String(passInp.value || "") : "";
-    if (!hasText(email) || !hasText(pass)) {
-      setAuthMessage("Нужны email и пароль", false);
+    if (!hasText(email) || !hasText(pass) || !fbAuth) {
       return;
     }
-    if (!fbAuth) {
-      setAuthMessage("Auth недоступен", false);
-      return;
-    }
-    setAuthMessage("Регистрация...", true);
-    fbAuth.createUserWithEmailAndPassword(email, pass).catch(function (err) {
-      setAuthMessage(err && err.code ? err.code : "Ошибка регистрации", false);
-    });
+    fbAuth.createUserWithEmailAndPassword(email, pass).catch(function () {});
   }
 
   function handleLogout() {
     if (!fbAuth) {
       return;
     }
-    setAuthMessage("Выход...", true);
-    fbAuth.signOut().catch(function (err) {
-      setAuthMessage(err && err.code ? err.code : "Ошибка выхода", false);
-    });
+    fbAuth.signOut().catch(function () {});
   }
 
   function loadCollections() {
@@ -812,59 +853,110 @@
     rerenderActiveContext();
   }
 
-  function buildHeaderSortButton(field, isCollectionMode) {
-    var btn = document.createElement("button");
-    btn.type = "button";
-    var isActive = sortField === field;
-    btn.className = "th-sort-btn" + (isActive ? " active" : "");
+  function buildColumnHeaderNode(col) {
+    var stack = document.createElement("div");
+    stack.className = "th-header-stack";
 
-    if (field === "year") {
-      var yearGlyph = isActive ? (sortDir === "desc" ? "↓" : "↑") : "↕";
-      btn.textContent = yearGlyph;
-      btn.title =
-        isActive && sortDir === "desc"
-          ? "Год: от новых к старым"
-          : isActive && sortDir === "asc"
-          ? "Год: от старых к новым"
-          : "Сортировать по году";
-      btn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        toggleYearSort();
-      });
-      return btn;
-    }
+    var topRow = document.createElement("div");
+    topRow.className = "th-header-row";
 
-    if (field === "rating") {
-      var ratingGlyph = isActive ? (sortDir === "desc" ? "↓" : "↑") : "↕";
-      btn.textContent = ratingGlyph;
-      btn.title =
-        isActive && sortDir === "desc"
-          ? "Рейтинг: от большего к меньшему"
-          : isActive && sortDir === "asc"
-          ? "Рейтинг: от меньшего к большему"
-          : "Сортировать по рейтингу";
-      btn.addEventListener("click", function (ev) {
+    if (col.sortField === "rating") {
+      var rSpan = document.createElement("span");
+      rSpan.textContent = "Рейтинг";
+      topRow.appendChild(rSpan);
+
+      var rBtn = document.createElement("button");
+      rBtn.type = "button";
+      var rActive = sortField === "rating";
+      rBtn.className = "th-sort-btn" + (rActive ? " active" : "");
+      rBtn.textContent = rActive ? (sortDir === "desc" ? "↓" : "↑") : "↕";
+      rBtn.title = "Сортировать по рейтингу";
+      rBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         toggleRatingSort();
       });
-      return btn;
+      topRow.appendChild(rBtn);
+
+      var slashSpan = document.createElement("span");
+      slashSpan.textContent = "/ Длительность";
+      topRow.appendChild(slashSpan);
+
+      stack.appendChild(topRow);
+      return stack;
     }
 
-    var cats = getUniqueCategoriesSorted(currentDisplayedRows);
-    var activeCat =
-      isActive && categoryCycleIndex > 0 && categoryCycleIndex <= cats.length
-        ? cats[categoryCycleIndex - 1]
-        : "";
-    btn.className += " th-sort-cat";
-    btn.textContent = activeCat ? activeCat + " ↻" : "↕";
-    btn.title = cats.length
-      ? "По категории (алфавит): " + cats.join(" → ")
-      : "Сортировать по категории";
-    btn.addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      toggleCategorySort();
-    });
-    return btn;
+    var lblSpan = document.createElement("span");
+    lblSpan.textContent = col.label;
+    stack.appendChild(lblSpan);
+
+    if (col.sortField === "year") {
+      var yBtn = document.createElement("button");
+      yBtn.type = "button";
+      var yActive = sortField === "year";
+      yBtn.className = "th-sort-btn" + (yActive ? " active" : "");
+      yBtn.textContent = yActive ? (sortDir === "desc" ? "↓" : "↑") : "↕";
+      yBtn.title = "Сортировать по году";
+      yBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        toggleYearSort();
+      });
+      stack.appendChild(yBtn);
+      return stack;
+    }
+
+    if (col.sortField === "category") {
+      var cats = getUniqueCategoriesSorted(currentDisplayedRows);
+      var cActive = sortField === "category";
+      var activeCat =
+        cActive && categoryCycleIndex > 0 && categoryCycleIndex <= cats.length
+          ? cats[categoryCycleIndex - 1]
+          : "";
+
+      var cBtn = document.createElement("button");
+      cBtn.type = "button";
+      cBtn.className = "th-sort-btn" + (cActive ? " active" : "");
+      cBtn.textContent = cActive ? "↻" : "↕";
+      cBtn.title = cats.length
+        ? "По категории (алфавит): " + cats.join(" → ")
+        : "Сортировать по категории";
+      cBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        toggleCategorySort();
+      });
+      stack.appendChild(cBtn);
+
+      if (activeCat) {
+        var cLbl = document.createElement("span");
+        cLbl.className = "th-cat-active-label";
+        cLbl.textContent = activeCat;
+        stack.appendChild(cLbl);
+      }
+      return stack;
+    }
+
+    return stack;
+  }
+
+  function getEffectiveRating(item) {
+    if (item && hasText(item.rating)) {
+      return String(item.rating).trim();
+    }
+    var id = item && hasText(item.filmId) ? String(item.filmId).trim() : "";
+    if (id && filmDetailsCache[id] && hasText(filmDetailsCache[id].rating)) {
+      return String(filmDetailsCache[id].rating).trim();
+    }
+    return "";
+  }
+
+  function getEffectiveDuration(item) {
+    if (item && hasText(item.duration)) {
+      return String(item.duration).trim();
+    }
+    var id = item && hasText(item.filmId) ? String(item.filmId).trim() : "";
+    if (id && filmDetailsCache[id] && hasText(filmDetailsCache[id].duration)) {
+      return String(filmDetailsCache[id].duration).trim();
+    }
+    return "";
   }
 
   function parseYearNum(item) {
@@ -873,10 +965,11 @@
   }
 
   function parseRatingNum(item) {
-    if (!item || !hasText(item.rating)) {
+    var r = getEffectiveRating(item);
+    if (!hasText(r)) {
       return -1;
     }
-    var s = String(item.rating).replace("%", "").replace(",", ".").trim();
+    var s = String(r).replace("%", "").replace(",", ".").trim();
     var n = parseFloat(s);
     return isNaN(n) ? -1 : n;
   }
@@ -932,6 +1025,7 @@
   }
 
   function updateResultsToolbar(displayTotal, hasItems) {
+    layoutSearchAndFeedControls();
     var toolbar = el("results-toolbar");
     var box = el("results-count");
     if (!toolbar || !box) {
@@ -1060,6 +1154,26 @@
     return s;
   }
 
+  function extractRating(f) {
+    var candidates = [
+      f.ratingKinopoisk,
+      f.rating,
+      f.kp_rating,
+      f.ratingImdb,
+      f.ratingAwait
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var v = candidates[i];
+      if (v !== undefined && v !== null) {
+        var s = String(v).trim();
+        if (s && s !== "null" && s !== "undefined" && s !== "0") {
+          return s;
+        }
+      }
+    }
+    return "";
+  }
+
   function buildWatchUrl(item) {
     if (item && hasText(item.url)) {
       return toCx(item.url);
@@ -1119,12 +1233,7 @@
       sub.push(String(f.nameOriginal).trim());
     }
 
-    var rating =
-      hasText(f.ratingKinopoisk) && String(f.ratingKinopoisk).trim() !== "null"
-        ? String(f.ratingKinopoisk).trim()
-        : hasText(f.rating) && String(f.rating).trim() !== "null"
-        ? String(f.rating).trim()
-        : "";
+    var rating = extractRating(f);
 
     var rawYear = hasText(f.year) && String(f.year) !== "null" ? String(f.year).trim() : "";
     if (!rawYear && hasText(f.premiereRu)) {
@@ -1163,13 +1272,22 @@
       }
     }
 
+    var cachedDetail = filmId && filmDetailsCache[filmId] ? filmDetailsCache[filmId] : null;
+    var duration = formatDuration(f.filmLength || f.duration);
+    if (!rating && cachedDetail && hasText(cachedDetail.rating)) {
+      rating = cachedDetail.rating;
+    }
+    if (!duration && cachedDetail && hasText(cachedDetail.duration)) {
+      duration = cachedDetail.duration;
+    }
+
     var item = {
       filmId: filmId,
       title: title,
       subtitle: sub.join(" • "),
       year: rawYear || "—",
       category: category,
-      duration: formatDuration(f.filmLength || f.duration),
+      duration: duration,
       rating: rating,
       genres: genresText,
       countries: countriesText,
@@ -1181,6 +1299,93 @@
     };
     item.url = buildWatchUrl(item);
     return item;
+  }
+
+  function hydrateMissingMetaForFeed(rows) {
+    if (!Array.isArray(rows) || !rows.length) {
+      return;
+    }
+    var needRating = feedMode === "premieres";
+    var needDuration = feedMode === "popular";
+    if (!needRating && !needDuration) {
+      return;
+    }
+    var candidates = [];
+    for (var i = 0; i < rows.length && candidates.length < 6; i++) {
+      var it = rows[i];
+      var id = it && hasText(it.filmId) && /^\d+$/.test(String(it.filmId).trim())
+        ? String(it.filmId).trim()
+        : "";
+      if (!id || detailHydrateInFlight[id] || filmDetailsCache[id]) {
+        continue;
+      }
+      if ((needRating && !hasText(it.rating)) || (needDuration && !hasText(it.duration))) {
+        candidates.push({ id: id, item: it });
+      }
+    }
+    if (!candidates.length) {
+      return;
+    }
+
+    var pending = candidates.length;
+    var updated = false;
+    for (var c = 0; c < candidates.length; c++) {
+      (function (entry) {
+        detailHydrateInFlight[entry.id] = true;
+        apiRequestJson(
+          API_FILM_DETAIL_URL + encodeURIComponent(entry.id),
+          9000,
+          function (d) {
+            delete detailHydrateInFlight[entry.id];
+            var data = d || {};
+            var detail = {
+              slogan: hasText(data.slogan) ? String(data.slogan).trim() : "",
+              description: hasText(data.description)
+                ? String(data.description).trim()
+                : hasText(data.shortDescription)
+                ? String(data.shortDescription).trim()
+                : "",
+              rating: extractRating(data),
+              duration: formatDuration(data.editorAnnotation || data.filmLength),
+              genres: Array.isArray(data.genres)
+                ? data.genres
+                    .map(function (g) {
+                      return g && g.genre ? String(g.genre).trim() : "";
+                    })
+                    .filter(hasText)
+                    .join(", ")
+                : "",
+              countries: Array.isArray(data.countries)
+                ? data.countries
+                    .map(function (c) {
+                      return c && c.country ? String(c.country).trim() : "";
+                    })
+                    .filter(hasText)
+                    .join(", ")
+                : ""
+            };
+            persistDetailCache(entry.id, detail);
+            if (hasText(detail.rating) && !hasText(entry.item.rating)) {
+              entry.item.rating = detail.rating;
+              updated = true;
+            }
+            if (hasText(detail.duration) && !hasText(entry.item.duration)) {
+              entry.item.duration = detail.duration;
+              updated = true;
+            }
+            pending--;
+            if (pending === 0 && updated && activeView === "search") {
+              renderView(lastSearchRows, false, lastSearchTotalCount);
+            }
+          },
+          function () {
+            delete detailHydrateInFlight[entry.id];
+            pending--;
+          },
+          0
+        );
+      })(candidates[c]);
+    }
   }
 
   function mapSearchPayload(payload) {
@@ -1534,11 +1739,11 @@
       if (hasText(item.category)) {
         tags.push(item.category);
       }
-      var rating = detail && hasText(detail.rating) ? detail.rating : item.rating;
+      var rating = detail && hasText(detail.rating) ? detail.rating : getEffectiveRating(item);
       if (hasText(rating)) {
         tags.push("★ " + rating);
       }
-      var duration = detail && hasText(detail.duration) ? detail.duration : item.duration;
+      var duration = detail && hasText(detail.duration) ? detail.duration : getEffectiveDuration(item);
       if (hasText(duration)) {
         tags.push(duration);
       }
@@ -1598,10 +1803,7 @@
                 : hasText(data.shortDescription)
                 ? String(data.shortDescription).trim()
                 : "",
-              rating:
-                data.ratingKinopoisk !== undefined && data.ratingKinopoisk !== null
-                  ? String(data.ratingKinopoisk)
-                  : "",
+              rating: extractRating(data),
               duration: formatDuration(data.editorAnnotation || data.filmLength),
               genres: Array.isArray(data.genres)
                 ? data.genres
@@ -1668,16 +1870,25 @@
     }
   }
 
+  function formatRatingAndDuration(item) {
+    var r = getEffectiveRating(item);
+    var d = getEffectiveDuration(item);
+    var rText = hasText(r) ? "★ " + r : "";
+    var dText = hasText(d) ? d : "";
+    if (rText && dText) {
+      return rText + " / " + dText;
+    }
+    return rText || dText || "—";
+  }
+
   function formatMetaLine(item) {
     var parts = [];
     if (hasText(item.year) && item.year !== "—") {
       parts.push(item.year);
     }
-    if (hasText(item.rating)) {
-      parts.push("★ " + item.rating);
-    }
-    if (hasText(item.duration)) {
-      parts.push(item.duration);
+    var rd = formatRatingAndDuration(item);
+    if (rd !== "—") {
+      parts.push(rd);
     }
     return parts.join(" • ");
   }
@@ -1988,14 +2199,7 @@
     tr.appendChild(tdCat);
 
     var tdInfo = document.createElement("td");
-    var infoParts = [];
-    if (hasText(item.rating)) {
-      infoParts.push("★ " + item.rating);
-    }
-    if (hasText(item.duration)) {
-      infoParts.push(item.duration);
-    }
-    tdInfo.textContent = infoParts.length ? infoParts.join(" • ") : "—";
+    tdInfo.textContent = formatRatingAndDuration(item);
     tr.appendChild(tdInfo);
 
     var tdAct = document.createElement("td");
@@ -2164,10 +2368,7 @@
     for (var h = 0; h < columns.length; h++) {
       var th = document.createElement("th");
       th.className = columns[h].cls;
-      th.appendChild(document.createTextNode(columns[h].label));
-      if (columns[h].sortField) {
-        th.appendChild(buildHeaderSortButton(columns[h].sortField, isCollectionMode));
-      }
+      th.appendChild(buildColumnHeaderNode(columns[h]));
       headRow.appendChild(th);
     }
     thead.appendChild(headRow);
@@ -2370,6 +2571,7 @@
           appendRowsToView(mapped, prevLen, false);
         }
 
+        hydrateMissingMetaForFeed(lastSearchRows);
         scheduleNextPageCheck(150);
       },
       function () {
@@ -2668,6 +2870,7 @@
       document.body.classList.toggle("is-mobile", isMob);
     }
     injectSortStyles();
+    layoutSearchAndFeedControls();
     initPersistentCaches();
     getCurrentApiKey();
     syncClearQueryButton();
