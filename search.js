@@ -6,6 +6,7 @@
   var API_SEARCH_URL = "https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword";
   var API_PREMIERES_URL = "https://kinopoiskapiunofficial.tech/api/v2.2/films/premieres";
   var API_COLLECTIONS_URL = "https://kinopoiskapiunofficial.tech/api/v2.2/films/collections";
+  var API_FILM_DETAIL_URL = "https://kinopoiskapiunofficial.tech/api/v2.2/films/";
 
   var FILM_CX = "https://www.kinopoisk.cx/film/";
   var SERIES_CX = "https://www.kinopoisk.cx/series/";
@@ -62,6 +63,8 @@
   var openPickerHost = null;
   var scrollObserver = null;
   var nextPageTimer = null;
+  var filmDetailsCache = {};
+  var pointerDragState = null;
 
   function el(id) {
     return document.getElementById(id);
@@ -98,6 +101,28 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function syncClearQueryButton() {
+    var inp = el("q");
+    var btn = el("clear-q");
+    if (!inp || !btn) {
+      return;
+    }
+    if (String(inp.value || "").length > 0) {
+      btn.classList.add("visible");
+    } else {
+      btn.classList.remove("visible");
+    }
+  }
+
+  function clearSearchInput() {
+    var inp = el("q");
+    if (inp) {
+      inp.value = "";
+      inp.focus();
+    }
+    syncClearQueryButton();
   }
 
   function updateAuthUi() {
@@ -350,6 +375,18 @@
     return null;
   }
 
+  function isSameMediaItem(a, b) {
+    if (!a || !b) {
+      return false;
+    }
+    var sameId = hasText(a.filmId) && hasText(b.filmId) && String(a.filmId) === String(b.filmId);
+    var sameTitleYear =
+      hasText(a.title) &&
+      b.title === a.title &&
+      String(b.year || "") === String(a.year || "");
+    return sameId || sameTitleYear;
+  }
+
   function isItemInAnyCollection(item) {
     if (!item) {
       return false;
@@ -358,16 +395,7 @@
     for (var c = 0; c < cols.length; c++) {
       var items = cols[c] && Array.isArray(cols[c].items) ? cols[c].items : [];
       for (var i = 0; i < items.length; i++) {
-        var ex = items[i];
-        if (!ex) {
-          continue;
-        }
-        var sameId = hasText(item.filmId) && hasText(ex.filmId) && String(item.filmId) === String(ex.filmId);
-        var sameTitleYear =
-          hasText(item.title) &&
-          ex.title === item.title &&
-          String(ex.year || "") === String(item.year || "");
-        if (sameId || sameTitleYear) {
+        if (isSameMediaItem(item, items[i])) {
           return true;
         }
       }
@@ -711,6 +739,8 @@
       rating: rating,
       genres: genresText,
       countries: countriesText,
+      description: hasText(f.description) ? String(f.description).trim() : "",
+      slogan: hasText(f.slogan) ? String(f.slogan).trim() : "",
       poster: hasText(f.posterUrlPreview)
         ? String(f.posterUrlPreview).trim()
         : hasText(f.posterUrl)
@@ -759,23 +789,89 @@
     openPickerHost = null;
   }
 
-  function markAddedButtonsForItem(item) {
+  function refreshCollectionActionSlotsForItem(item) {
     if (!item) {
       return;
     }
-    var btns = document.querySelectorAll(".col-btn");
-    for (var i = 0; i < btns.length; i++) {
-      var b = btns[i];
-      var bId = b.getAttribute("data-film-id") || "";
-      var bTitle = b.getAttribute("data-title") || "";
-      var bYear = b.getAttribute("data-year") || "";
-      var matchId = hasText(item.filmId) && hasText(bId) && bId === String(item.filmId);
-      var matchTitleYear = hasText(item.title) && bTitle === item.title && bYear === String(item.year || "");
-      if (matchId || matchTitleYear) {
-        b.disabled = true;
-        b.classList.add("in-col");
-        b.textContent = "✓ Уже в коллекции";
+    var slots = document.querySelectorAll(".col-action-slot");
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      var sId = slot.getAttribute("data-film-id") || "";
+      var sTitle = slot.getAttribute("data-title") || "";
+      var sYear = slot.getAttribute("data-year") || "";
+      var probe = { filmId: sId, title: sTitle, year: sYear };
+      if (isSameMediaItem(item, probe)) {
+        var slotItem = JSON.parse(slot.getAttribute("data-item-json") || "null") || item;
+        renderCollectionSlot(slot, slotItem);
       }
+    }
+  }
+
+  function removeItemFromAllCollections(item) {
+    if (!item) {
+      return;
+    }
+    var cols = loadCollections();
+    var changed = false;
+    for (var c = 0; c < cols.length; c++) {
+      var col = cols[c];
+      if (!col || !Array.isArray(col.items)) {
+        continue;
+      }
+      var nextItems = [];
+      for (var i = 0; i < col.items.length; i++) {
+        if (isSameMediaItem(item, col.items[i])) {
+          changed = true;
+        } else {
+          nextItems.push(col.items[i]);
+        }
+      }
+      col.items = nextItems;
+    }
+    if (changed) {
+      saveCollections(cols);
+      syncCollectionControls();
+    }
+    refreshCollectionActionSlotsForItem(item);
+  }
+
+  function renderCollectionSlot(slot, item) {
+    slot.innerHTML = "";
+    var alreadySaved = isItemInAnyCollection(item);
+    if (alreadySaved) {
+      var grp = document.createElement("span");
+      grp.className = "saved-group";
+
+      var chkBtn = document.createElement("button");
+      chkBtn.type = "button";
+      chkBtn.className = "col-btn in-col";
+      chkBtn.disabled = true;
+      chkBtn.textContent = "✓";
+      grp.appendChild(chkBtn);
+
+      var rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "unsave-btn";
+      rmBtn.textContent = "×";
+      rmBtn.title = "Удалить из коллекции";
+      rmBtn.setAttribute("aria-label", "Удалить из коллекции");
+      rmBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        removeItemFromAllCollections(item);
+      });
+      grp.appendChild(rmBtn);
+
+      slot.appendChild(grp);
+    } else {
+      var colBtn = document.createElement("button");
+      colBtn.type = "button";
+      colBtn.className = "col-btn";
+      colBtn.textContent = "+ В коллекцию";
+      colBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        openCollectionPicker(colBtn, item);
+      });
+      slot.appendChild(colBtn);
     }
   }
 
@@ -790,8 +886,7 @@
     }
     var exists = false;
     for (var i = 0; i < col.items.length; i++) {
-      var ex = col.items[i];
-      if (ex && ((hasText(item.filmId) && ex.filmId === item.filmId) || (ex.title === item.title && ex.year === item.year))) {
+      if (isSameMediaItem(item, col.items[i])) {
         exists = true;
         break;
       }
@@ -801,7 +896,7 @@
       saveCollections(cols);
       syncCollectionControls();
     }
-    markAddedButtonsForItem(item);
+    refreshCollectionActionSlotsForItem(item);
   }
 
   function removeItemFromCollection(colId, idx) {
@@ -814,6 +909,38 @@
     saveCollections(cols);
     syncCollectionControls();
     openCollectionView(colId);
+  }
+
+  function moveCollectionItem(colId, fromIdx, toIdx) {
+    var cols = loadCollections();
+    var col = findCollection(cols, colId);
+    if (!col || !Array.isArray(col.items)) {
+      return;
+    }
+    var len = col.items.length;
+    if (fromIdx < 0 || fromIdx >= len || toIdx < 0 || toIdx >= len || fromIdx === toIdx) {
+      return;
+    }
+    var moved = col.items.splice(fromIdx, 1)[0];
+    col.items.splice(toIdx, 0, moved);
+    saveCollections(cols);
+    syncCollectionControls();
+    renderView(col.items, true, col.items.length);
+  }
+
+  function getGridColumnsCount() {
+    var grid = document.querySelector(".kp-cards-grid");
+    if (!grid) {
+      return 1;
+    }
+    var style = window.getComputedStyle ? window.getComputedStyle(grid) : null;
+    if (style && style.gridTemplateColumns) {
+      var cols = style.gridTemplateColumns.split(" ").filter(hasText);
+      if (cols.length > 0) {
+        return cols.length;
+      }
+    }
+    return 4;
   }
 
   function openCollectionPicker(anchorBtn, item) {
@@ -863,6 +990,188 @@
     menu.style.top = top + "px";
   }
 
+  function renderParagraphs(container, text) {
+    if (!container) {
+      return;
+    }
+    container.innerHTML = "";
+    var normalized = String(text || "").replace(/\r\n/g, "\n").trim();
+    if (!normalized) {
+      return;
+    }
+    var parts = normalized.split(/\n{2,}/);
+    if (parts.length === 1 && normalized.length > 260) {
+      var sentences = normalized.match(/[^.!?]+[.!?]+(?:\s|$)/g);
+      if (sentences && sentences.length >= 3) {
+        parts = [];
+        for (var i = 0; i < sentences.length; i += 2) {
+          parts.push(sentences.slice(i, i + 2).join("").trim());
+        }
+      }
+    }
+    for (var p = 0; p < parts.length; p++) {
+      var chunk = String(parts[p] || "").trim();
+      if (!chunk) {
+        continue;
+      }
+      var elP = document.createElement("p");
+      elP.textContent = chunk;
+      container.appendChild(elP);
+    }
+  }
+
+  function openInfoModal(item) {
+    if (!item) {
+      return;
+    }
+    var backdrop = el("info-modal-backdrop");
+    var titleEl = el("info-modal-title");
+    var subEl = el("info-modal-sub");
+    var posterEl = el("info-modal-poster");
+    var tagsEl = el("info-modal-tags");
+    var sloganEl = el("info-modal-slogan");
+    var descEl = el("info-modal-desc");
+    if (!backdrop) {
+      return;
+    }
+
+    if (titleEl) {
+      titleEl.textContent = item.title || "Без названия";
+    }
+    if (subEl) {
+      subEl.textContent = item.subtitle || "";
+    }
+    if (posterEl) {
+      if (hasText(item.poster)) {
+        posterEl.style.display = "block";
+        posterEl.src = item.poster;
+        posterEl.alt = item.title || "";
+      } else {
+        posterEl.style.display = "none";
+      }
+    }
+
+    function renderDetails(detail) {
+      var tags = [];
+      if (hasText(item.year) && item.year !== "—") {
+        tags.push(item.year);
+      }
+      if (hasText(item.category)) {
+        tags.push(item.category);
+      }
+      var rating = detail && hasText(detail.rating) ? detail.rating : item.rating;
+      if (hasText(rating)) {
+        tags.push("★ " + rating);
+      }
+      var duration = detail && hasText(detail.duration) ? detail.duration : item.duration;
+      if (hasText(duration)) {
+        tags.push(duration);
+      }
+      var countries = detail && hasText(detail.countries) ? detail.countries : item.countries;
+      if (hasText(countries)) {
+        tags.push(countries);
+      }
+      var genres = detail && hasText(detail.genres) ? detail.genres : item.genres;
+      if (hasText(genres)) {
+        tags.push(genres);
+      }
+
+      if (tagsEl) {
+        tagsEl.innerHTML = "";
+        for (var i = 0; i < tags.length; i++) {
+          var sp = document.createElement("span");
+          sp.className = "info-tag";
+          sp.textContent = tags[i];
+          tagsEl.appendChild(sp);
+        }
+      }
+
+      var slogan = detail && hasText(detail.slogan) ? detail.slogan : item.slogan;
+      if (sloganEl) {
+        sloganEl.textContent = hasText(slogan) ? "«" + slogan + "»" : "";
+        sloganEl.style.display = hasText(slogan) ? "block" : "none";
+      }
+
+      var desc = detail && hasText(detail.description) ? detail.description : item.description;
+      if (descEl) {
+        if (hasText(desc)) {
+          renderParagraphs(descEl, desc);
+        } else if (hasText(item.filmId)) {
+          renderParagraphs(descEl, "Загрузка подробного описания...");
+        } else {
+          renderParagraphs(descEl, "Подробное описание для этого элемента недоступно.");
+        }
+      }
+    }
+
+    renderDetails(null);
+    backdrop.classList.add("open");
+
+    if (hasText(item.filmId) && /^\d+$/.test(String(item.filmId).trim())) {
+      var id = String(item.filmId).trim();
+      if (filmDetailsCache[id]) {
+        renderDetails(filmDetailsCache[id]);
+        return;
+      }
+      var xhr = new XMLHttpRequest();
+      xhr.open("GET", API_FILM_DETAIL_URL + encodeURIComponent(id), true);
+      xhr.setRequestHeader("X-API-KEY", getApiKey());
+      xhr.setRequestHeader("Content-Type", "application/json");
+      xhr.timeout = 10000;
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) {
+          return;
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            var d = JSON.parse(xhr.responseText) || {};
+            var detail = {
+              slogan: hasText(d.slogan) ? String(d.slogan).trim() : "",
+              description: hasText(d.description)
+                ? String(d.description).trim()
+                : hasText(d.shortDescription)
+                ? String(d.shortDescription).trim()
+                : "",
+              rating:
+                d.ratingKinopoisk !== undefined && d.ratingKinopoisk !== null
+                  ? String(d.ratingKinopoisk)
+                  : "",
+              duration: formatDuration(d.editorAnnotation || d.filmLength),
+              genres: Array.isArray(d.genres)
+                ? d.genres
+                    .map(function (g) {
+                      return g && g.genre ? String(g.genre).trim() : "";
+                    })
+                    .filter(hasText)
+                    .join(", ")
+                : "",
+              countries: Array.isArray(d.countries)
+                ? d.countries
+                    .map(function (c) {
+                      return c && c.country ? String(c.country).trim() : "";
+                    })
+                    .filter(hasText)
+                    .join(", ")
+                : ""
+            };
+            filmDetailsCache[id] = detail;
+            if (backdrop.classList.contains("open")) {
+              renderDetails(detail);
+            }
+          } catch (e) {}
+        }
+      };
+      xhr.send();
+    }
+  }
+
+  function closeInfoModal() {
+    var backdrop = el("info-modal-backdrop");
+    if (backdrop) {
+      backdrop.classList.remove("open");
+    }
+  }
+
   function formatMetaLine(item) {
     var parts = [];
     if (hasText(item.year) && item.year !== "—") {
@@ -877,62 +1186,238 @@
     return parts.join(" • ");
   }
 
-  function buildActionsNode(item, idx, isCollectionMode) {
-    var actWrap = document.createElement("div");
-    actWrap.className = "row-actions";
+  function createInfoButton(item) {
+    var infoBtn = document.createElement("button");
+    infoBtn.type = "button";
+    infoBtn.className = "info-btn";
+    infoBtn.textContent = "i";
+    infoBtn.title = "Информация";
+    infoBtn.setAttribute("aria-label", "Информация");
+    infoBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      openInfoModal(item);
+    });
+    return infoBtn;
+  }
 
+  function createIndexStack(labelText, item) {
+    var stack = document.createElement("div");
+    stack.className = "index-stack";
+
+    var numSpan = document.createElement("span");
+    numSpan.className = "index-num";
+    numSpan.textContent = labelText;
+    stack.appendChild(numSpan);
+
+    stack.appendChild(createInfoButton(item));
+    return stack;
+  }
+
+  function createReorderBar(idx, totalCount, isCards) {
+    var bar = document.createElement("div");
+    bar.className = isCards ? "reorder-bar card-dirs" : "reorder-bar";
+
+    function makeMoveBtn(label, title, targetIdx) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "move-btn";
+      b.textContent = label;
+      b.title = title;
+      b.disabled = targetIdx < 0 || targetIdx >= totalCount;
+      b.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        moveCollectionItem(activeView, idx, targetIdx);
+      });
+      return b;
+    }
+
+    if (isCards) {
+      var colsCount = getGridColumnsCount();
+      bar.appendChild(makeMoveBtn("←", "Влево", idx - 1));
+      bar.appendChild(makeMoveBtn("→", "Вправо", idx + 1));
+      bar.appendChild(makeMoveBtn("↑", "Вверх", idx - colsCount));
+      bar.appendChild(makeMoveBtn("↓", "Вниз", idx + colsCount));
+    } else {
+      bar.appendChild(makeMoveBtn("↑", "Выше", idx - 1));
+      bar.appendChild(makeMoveBtn("↓", "Ниже", idx + 1));
+    }
+    return bar;
+  }
+
+  function attachPointerAndHtmlDrag(container, idx, item, isCollectionMode) {
+    if (!isCollectionMode) {
+      return;
+    }
+    container.setAttribute("data-col-idx", String(idx));
+    container.setAttribute("draggable", "true");
+
+    container.addEventListener("dragstart", function (ev) {
+      container.classList.add("dragging");
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.setData("text/plain", String(idx));
+      }
+    });
+    container.addEventListener("dragend", function () {
+      container.classList.remove("dragging");
+      var overs = document.querySelectorAll(".drag-over");
+      for (var i = 0; i < overs.length; i++) {
+        overs[i].classList.remove("drag-over");
+      }
+    });
+    container.addEventListener("dragover", function (ev) {
+      ev.preventDefault();
+      container.classList.add("drag-over");
+    });
+    container.addEventListener("dragleave", function () {
+      container.classList.remove("drag-over");
+    });
+    container.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      container.classList.remove("drag-over");
+      var fromRaw = ev.dataTransfer ? ev.dataTransfer.getData("text/plain") : "";
+      var fromIdx = parseInt(fromRaw, 10);
+      if (!isNaN(fromIdx) && fromIdx !== idx) {
+        moveCollectionItem(activeView, fromIdx, idx);
+      }
+    });
+
+    container.addEventListener("pointerdown", function (ev) {
+      if (ev.button !== undefined && ev.button !== 0 && ev.pointerType === "mouse") {
+        return;
+      }
+      var target = ev.target;
+      if (target && target.closest && target.closest("button, a, input, select")) {
+        return;
+      }
+      var startX = ev.clientX;
+      var startY = ev.clientY;
+      var moved = false;
+      var state = {
+        fromIdx: idx,
+        targetIdx: idx,
+        ghost: null,
+        colId: activeView,
+        startX: startX,
+        startY: startY,
+        active: false
+      };
+
+      function onMove(moveEv) {
+        var dx = moveEv.clientX - startX;
+        var dy = moveEv.clientY - startY;
+        if (!state.active && Math.sqrt(dx * dx + dy * dy) > 8) {
+          state.active = true;
+          moved = true;
+          var ghost = document.createElement("div");
+          ghost.className = "drag-ghost";
+          ghost.textContent = item.title || "Элемент";
+          document.body.appendChild(ghost);
+          state.ghost = ghost;
+          pointerDragState = state;
+        }
+        if (state.active && state.ghost) {
+          state.ghost.style.left = moveEv.clientX + 12 + "px";
+          state.ghost.style.top = moveEv.clientY + 12 + "px";
+          var overs = document.querySelectorAll(".drag-over");
+          for (var i = 0; i < overs.length; i++) {
+            overs[i].classList.remove("drag-over");
+          }
+          var hit = document.elementFromPoint(moveEv.clientX, moveEv.clientY);
+          var row = hit && hit.closest ? hit.closest("[data-col-idx]") : null;
+          if (row) {
+            row.classList.add("drag-over");
+            state.targetIdx = parseInt(row.getAttribute("data-col-idx"), 10);
+          }
+        }
+      }
+
+      function onUp() {
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        document.removeEventListener("pointercancel", onUp);
+        if (state.ghost && state.ghost.parentNode) {
+          state.ghost.parentNode.removeChild(state.ghost);
+        }
+        var overs = document.querySelectorAll(".drag-over");
+        for (var i = 0; i < overs.length; i++) {
+          overs[i].classList.remove("drag-over");
+        }
+        pointerDragState = null;
+        if (moved && !isNaN(state.targetIdx) && state.fromIdx !== state.targetIdx) {
+          moveCollectionItem(state.colId, state.fromIdx, state.targetIdx);
+        }
+      }
+
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  function buildActionsNode(item, idx, isCollectionMode, totalCount, isCards) {
     var watchA = document.createElement("a");
     watchA.className = "watch-btn";
     watchA.href = buildWatchUrl(item);
     watchA.target = "_blank";
     watchA.rel = "noopener noreferrer";
     watchA.textContent = "Смотреть";
-    actWrap.appendChild(watchA);
 
     if (!isCollectionMode) {
-      var alreadySaved = isItemInAnyCollection(item);
-      var colBtn = document.createElement("button");
-      colBtn.type = "button";
-      colBtn.className = alreadySaved ? "col-btn in-col" : "col-btn";
-      colBtn.disabled = alreadySaved;
-      colBtn.textContent = alreadySaved ? "✓ Уже в коллекции" : "+ В коллекцию";
-      colBtn.setAttribute("data-film-id", item.filmId || "");
-      colBtn.setAttribute("data-title", item.title || "");
-      colBtn.setAttribute("data-year", item.year || "");
-      colBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        if (colBtn.disabled) {
-          return;
-        }
-        openCollectionPicker(colBtn, item);
-      });
-      actWrap.appendChild(colBtn);
-    } else {
-      var rmBtn = document.createElement("button");
-      rmBtn.type = "button";
-      rmBtn.className = "rm-btn";
-      rmBtn.textContent = "Убрать";
-      rmBtn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        removeItemFromCollection(activeView, idx);
-      });
-      actWrap.appendChild(rmBtn);
+      var actWrap = document.createElement("div");
+      actWrap.className = "row-actions";
+      actWrap.appendChild(watchA);
+
+      var slot = document.createElement("span");
+      slot.className = "col-action-slot";
+      slot.setAttribute("data-film-id", item.filmId || "");
+      slot.setAttribute("data-title", item.title || "");
+      slot.setAttribute("data-year", item.year || "");
+      slot.setAttribute("data-item-json", JSON.stringify(item));
+      renderCollectionSlot(slot, item);
+      actWrap.appendChild(slot);
+      return actWrap;
     }
 
-    return actWrap;
+    var rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "rm-btn";
+    rmBtn.textContent = "Убрать";
+    rmBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      removeItemFromCollection(activeView, idx);
+    });
+
+    if (isCards) {
+      var cardWrap = document.createElement("div");
+      cardWrap.className = "kp-card-actions col-mode";
+
+      var topRow = document.createElement("div");
+      topRow.className = "card-main-row";
+      topRow.appendChild(watchA);
+      topRow.appendChild(rmBtn);
+      cardWrap.appendChild(topRow);
+
+      cardWrap.appendChild(createReorderBar(idx, totalCount, true));
+      return cardWrap;
+    }
+
+    var listWrap = document.createElement("div");
+    listWrap.className = "row-actions col-stack";
+    listWrap.appendChild(createReorderBar(idx, totalCount, false));
+    listWrap.appendChild(watchA);
+    listWrap.appendChild(rmBtn);
+    return listWrap;
   }
 
-  function buildTableRowElement(item, idx, isCollectionMode) {
+  function buildTableRowElement(item, idx, isCollectionMode, totalCount) {
     var tr = document.createElement("tr");
 
     var tdPoster = document.createElement("td");
     var posterWrap = document.createElement("div");
     posterWrap.className = "poster-cell-wrap";
 
-    var numSpan = document.createElement("span");
-    numSpan.className = "index-num";
-    numSpan.textContent = String(idx + 1) + ".";
-    posterWrap.appendChild(numSpan);
+    posterWrap.appendChild(createIndexStack(String(idx + 1) + ".", item));
 
     if (hasText(item.poster)) {
       var img = document.createElement("img");
@@ -966,12 +1451,6 @@
     tDiv.className = "title-cell";
     tDiv.textContent = item.title;
     tdTitle.appendChild(tDiv);
-    if (hasText(item.subtitle)) {
-      var sDiv = document.createElement("div");
-      sDiv.className = "sub-title";
-      sDiv.textContent = item.subtitle;
-      tdTitle.appendChild(sDiv);
-    }
     tr.appendChild(tdTitle);
 
     var tdYear = document.createElement("td");
@@ -997,23 +1476,25 @@
     tr.appendChild(tdInfo);
 
     var tdAct = document.createElement("td");
-    tdAct.appendChild(buildActionsNode(item, idx, isCollectionMode));
+    tdAct.appendChild(buildActionsNode(item, idx, isCollectionMode, totalCount, false));
     tr.appendChild(tdAct);
 
+    attachPointerAndHtmlDrag(tr, idx, item, isCollectionMode);
     return tr;
   }
 
-  function buildCardElement(item, idx, isCollectionMode) {
+  function buildCardElement(item, idx, isCollectionMode, totalCount) {
     var card = document.createElement("div");
     card.className = "kp-card";
 
     var top = document.createElement("div");
     top.className = "kp-card-top";
 
-    var numSpan = document.createElement("span");
-    numSpan.className = "index-num";
-    numSpan.textContent = "#" + String(idx + 1);
-    top.appendChild(numSpan);
+    var topLeft = document.createElement("div");
+    topLeft.className = "kp-card-top-left";
+
+    topLeft.appendChild(createIndexStack(String(idx + 1) + ".", item));
+    top.appendChild(topLeft);
 
     var badge = document.createElement("span");
     badge.className = "cat-badge";
@@ -1028,13 +1509,6 @@
     tDiv.className = "kp-card-title";
     tDiv.textContent = item.title;
     titleBlock.appendChild(tDiv);
-
-    if (hasText(item.subtitle)) {
-      var sDiv = document.createElement("div");
-      sDiv.className = "kp-card-sub";
-      sDiv.textContent = item.subtitle;
-      titleBlock.appendChild(sDiv);
-    }
     card.appendChild(titleBlock);
 
     var posterWrap = document.createElement("div");
@@ -1074,10 +1548,13 @@
       card.appendChild(meta);
     }
 
-    var actions = buildActionsNode(item, idx, isCollectionMode);
-    actions.className = "kp-card-actions";
+    var actions = buildActionsNode(item, idx, isCollectionMode, totalCount, true);
+    if (!isCollectionMode) {
+      actions.className = "kp-card-actions";
+    }
     card.appendChild(actions);
 
+    attachPointerAndHtmlDrag(card, idx, item, isCollectionMode);
     return card;
   }
 
@@ -1086,6 +1563,7 @@
     if (!out || !newRows || !newRows.length) {
       return;
     }
+    var totalCount = startIdx + newRows.length;
     if (viewMode === "cards") {
       var grid = out.querySelector(".kp-cards-grid");
       if (!grid) {
@@ -1093,7 +1571,7 @@
         return;
       }
       for (var i = 0; i < newRows.length; i++) {
-        grid.appendChild(buildCardElement(newRows[i], startIdx + i, isCollectionMode));
+        grid.appendChild(buildCardElement(newRows[i], startIdx + i, isCollectionMode, totalCount));
       }
       return;
     }
@@ -1104,7 +1582,7 @@
       return;
     }
     for (var j = 0; j < newRows.length; j++) {
-      tbody.appendChild(buildTableRowElement(newRows[j], startIdx + j, isCollectionMode));
+      tbody.appendChild(buildTableRowElement(newRows[j], startIdx + j, isCollectionMode, totalCount));
     }
   }
 
@@ -1127,7 +1605,7 @@
       var grid = document.createElement("div");
       grid.className = "kp-cards-grid";
       for (var c = 0; c < rows.length; c++) {
-        grid.appendChild(buildCardElement(rows[c], c, isCollectionMode));
+        grid.appendChild(buildCardElement(rows[c], c, isCollectionMode, rows.length));
       }
       out.appendChild(grid);
       return;
@@ -1138,10 +1616,18 @@
 
     var thead = document.createElement("thead");
     var headRow = document.createElement("tr");
-    var headers = ["№ / Постер", "Название", "Год", "Категория", "Рейтинг / Длительность", "Действия"];
-    for (var h = 0; h < headers.length; h++) {
+    var columns = [
+      { label: "Постер", cls: "col-poster" },
+      { label: "Название", cls: "col-title" },
+      { label: "Год", cls: "col-year" },
+      { label: "Категория", cls: "col-cat" },
+      { label: "Рейтинг / Длительность", cls: "col-info" },
+      { label: "Действия", cls: "col-act" }
+    ];
+    for (var h = 0; h < columns.length; h++) {
       var th = document.createElement("th");
-      th.textContent = headers[h];
+      th.className = columns[h].cls;
+      th.textContent = columns[h].label;
       headRow.appendChild(th);
     }
     thead.appendChild(headRow);
@@ -1149,7 +1635,7 @@
 
     var tbody = document.createElement("tbody");
     for (var i = 0; i < rows.length; i++) {
-      tbody.appendChild(buildTableRowElement(rows[i], i, isCollectionMode));
+      tbody.appendChild(buildTableRowElement(rows[i], i, isCollectionMode, rows.length));
     }
 
     table.appendChild(tbody);
@@ -1489,13 +1975,32 @@
       goBtn.addEventListener("click", startSearch);
     }
 
+    var clearQBtn = el("clear-q");
+    if (clearQBtn) {
+      clearQBtn.addEventListener("click", clearSearchInput);
+    }
+
     var qInp = el("q");
     if (qInp) {
+      qInp.addEventListener("input", syncClearQueryButton);
       qInp.addEventListener("keydown", function (e) {
         var code = e.keyCode || e.which;
         if (code === 13 || e.key === "Enter") {
           e.preventDefault();
           startSearch();
+        }
+      });
+    }
+
+    var infoCloseBtn = el("info-modal-close");
+    if (infoCloseBtn) {
+      infoCloseBtn.addEventListener("click", closeInfoModal);
+    }
+    var infoBackdrop = el("info-modal-backdrop");
+    if (infoBackdrop) {
+      infoBackdrop.addEventListener("click", function (ev) {
+        if (ev.target === infoBackdrop) {
+          closeInfoModal();
         }
       });
     }
@@ -1573,6 +2078,14 @@
     window.addEventListener("resize", loadNextSearchPageIfNeeded, { passive: true });
     setupScrollObserver();
 
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        closeInfoModal();
+        closeCollectionDropdown();
+        closePicker();
+      }
+    });
+
     document.addEventListener("click", function (ev) {
       var dropdown = el("col-dropdown");
       if (dropdown && !dropdown.contains(ev.target)) {
@@ -1589,6 +2102,7 @@
   }
 
   function init() {
+    syncClearQueryButton();
     applyProfileAndRender(loadGuestProfile());
     syncViewModeButtons();
     syncFeedButtons();
