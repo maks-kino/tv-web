@@ -1026,6 +1026,29 @@
       gap: 8px;
       flex-wrap: wrap;
       align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+
+    .kp-card-actions:not(.col-mode) .watch-btn,
+    .kp-card-actions:not(.col-mode) .col-action-slot {
+      flex: 1 1 0;
+      max-width: 180px;
+      min-width: 0;
+      display: flex;
+    }
+
+    .kp-card-actions:not(.col-mode) .col-btn,
+    .kp-card-actions:not(.col-mode) .saved-group {
+      width: 100%;
+      flex: 1 1 auto;
+      justify-content: center;
+    }
+
+    .kp-card-actions:not(.col-mode) .watch-btn,
+    .kp-card-actions:not(.col-mode) .col-btn {
+      min-height: 38px;
+      padding: 8px 10px;
     }
 
     .kp-card-actions.col-mode {
@@ -1036,10 +1059,20 @@
 
     .card-main-row {
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
+      flex-direction: row;
+      align-items: stretch;
+      justify-content: center;
+      gap: 8px;
       width: 100%;
+    }
+
+    .card-main-row .watch-btn,
+    .card-main-row .rm-btn {
+      flex: 1 1 0;
+      max-width: 180px;
+      min-width: 0;
+      min-height: 38px;
+      justify-content: center;
     }
 
     .picker-menu {
@@ -1360,6 +1393,7 @@
         display: flex;
         flex-direction: row;
         align-items: stretch;
+        justify-content: center;
         gap: 8px;
         width: 100%;
       }
@@ -1367,6 +1401,7 @@
       .kp-card-actions:not(.col-mode) .watch-btn,
       .kp-card-actions:not(.col-mode) .col-action-slot {
         flex: 1 1 0;
+        max-width: none;
         width: auto;
         min-width: 0;
         display: flex;
