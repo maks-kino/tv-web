@@ -88,13 +88,11 @@
     return Boolean(uaMobile || (coarse && narrow));
   }
 
-  function hasSavedGuestProfile() {
-    try {
-      if (window.localStorage) {
-        return Boolean(window.localStorage.getItem(GUEST_PROFILE_KEY));
-      }
-    } catch (e) {}
-    return false;
+  function getEffectiveViewMode(requestedMode) {
+    if (detectMobileDevice()) {
+      return "cards";
+    }
+    return requestedMode === "cards" ? "cards" : "list";
   }
 
   function toCx(url) {
@@ -212,7 +210,7 @@
     } catch (e) {}
     return {
       collections: [],
-      viewMode: detectMobileDevice() ? "cards" : "list",
+      viewMode: "list",
       lastCollectionId: ""
     };
   }
@@ -259,7 +257,7 @@
       viewMode: prof.viewMode === "cards" ? "cards" : "list",
       lastCollectionId: hasText(prof.lastCollectionId) ? String(prof.lastCollectionId) : ""
     };
-    viewMode = profileState.viewMode;
+    viewMode = getEffectiveViewMode(profileState.viewMode);
     syncViewModeButtons();
 
     var savedCol = profileState.lastCollectionId
@@ -299,7 +297,7 @@
         } else {
           var initData = {
             collections: [],
-            viewMode: detectMobileDevice() ? "cards" : "list",
+            viewMode: "list",
             lastCollectionId: ""
           };
           applyProfileAndRender(initData);
@@ -1695,8 +1693,9 @@
     if (!out || !newRows || !newRows.length) {
       return;
     }
+    var activeMode = getEffectiveViewMode(viewMode);
     var totalCount = startIdx + newRows.length;
-    if (viewMode === "cards") {
+    if (activeMode === "cards") {
       var grid = out.querySelector(".kp-cards-grid");
       if (!grid) {
         renderView(lastSearchRows, isCollectionMode, lastSearchTotalCount);
@@ -1723,6 +1722,7 @@
     if (!out) {
       return;
     }
+    viewMode = getEffectiveViewMode(viewMode);
     closePicker();
     out.innerHTML = "";
     seasonsQueue = [];
@@ -1778,6 +1778,11 @@
   }
 
   function switchViewMode(nextMode) {
+    if (detectMobileDevice()) {
+      viewMode = "cards";
+      syncViewModeButtons();
+      return;
+    }
     if (nextMode !== "list" && nextMode !== "cards") {
       return;
     }
@@ -2244,9 +2249,6 @@
     }
     syncClearQueryButton();
     var guestProf = loadGuestProfile();
-    if (isMob && !hasSavedGuestProfile()) {
-      guestProf.viewMode = "cards";
-    }
     applyProfileAndRender(guestProf);
     syncViewModeButtons();
     syncFeedButtons();
