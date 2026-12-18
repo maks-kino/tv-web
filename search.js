@@ -62,7 +62,10 @@
   var lastSearchTotalCount = 0;
   var lastSearchQuery = "";
   var feedMode = "search"; // "search" | "premieres" | "popular"
-  var sortMode = "default"; // "default" | "year_desc" | "year_asc" | "category" | "rating_desc" | "rating_asc"
+  var sortField = "default"; // "default" | "year" | "category" | "rating"
+  var sortDir = "desc"; // "desc" | "asc"
+  var categoryCycleIndex = 0;
+  var currentDisplayedRows = [];
   var popularStartPage = 1;
   var premieresMonthOffset = 0;
   var currentPage = 1;
@@ -85,6 +88,23 @@
 
   function hasText(v) {
     return v !== undefined && v !== null && String(v).trim() !== "";
+  }
+
+  function injectSortStyles() {
+    if (el("kp-sort-arrows-style")) {
+      return;
+    }
+    var style = document.createElement("style");
+    style.id = "kp-sort-arrows-style";
+    style.textContent =
+      ".sort-arrows-bar{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;}" +
+      ".sort-arrow-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;" +
+      "border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.05);color:#e6edf3;" +
+      "font-size:13px;cursor:pointer;transition:background .15s,border-color .15s;}" +
+      ".sort-arrow-btn:hover{background:rgba(255,255,255,0.12);border-color:rgba(255,255,255,0.28);}" +
+      ".sort-arrow-btn.active{background:rgba(56,189,248,0.18);border-color:#38bdf8;color:#fff;font-weight:600;}" +
+      ".sort-arrow-glyph{font-size:12px;opacity:0.9;}";
+    document.head.appendChild(style);
   }
 
   function loadJsonStorage(key, fallback) {
@@ -716,67 +736,141 @@
     }
   }
 
-  function getSortOptionsForCurrentContext() {
-    var isCollection = activeView !== "search";
-    var isSearch = !isCollection && feedMode === "search";
-    var opts = [
-      { value: "default", label: isCollection ? "Порядок: свой" : "Сортировка: по умолчанию" },
-      { value: "year_desc", label: "Год: новые → старые" },
-      { value: "year_asc", label: "Год: старые → новые" },
-      { value: "category", label: "Категория: Фильм / Сериал / Мультфильм" }
-    ];
-    if (isSearch) {
-      opts.push({ value: "rating_desc", label: "Рейтинг: высокий → низкий" });
-      opts.push({ value: "rating_asc", label: "Рейтинг: низкий → высокий" });
+  function getUniqueCategoriesSorted(rows) {
+    var map = {};
+    var list = [];
+    for (var i = 0; i < (rows || []).length; i++) {
+      var cat = rows[i] && hasText(rows[i].category) ? String(rows[i].category).trim() : "";
+      if (cat && !map[cat]) {
+        map[cat] = true;
+        list.push(cat);
+      }
     }
-    return opts;
+    list.sort(function (a, b) {
+      return a.localeCompare(b, "ru");
+    });
+    return list;
   }
 
-  function syncSortControl() {
+  function rerenderActiveContext() {
+    if (activeView === "search") {
+      renderView(lastSearchRows, false, lastSearchTotalCount);
+      scheduleNextPageCheck(80);
+    } else {
+      var cols = loadCollections();
+      var col = findCollection(cols, activeView);
+      var items = col && Array.isArray(col.items) ? col.items : [];
+      renderView(items, true, items.length);
+    }
+  }
+
+  function toggleYearSort() {
+    if (sortField !== "year") {
+      sortField = "year";
+      sortDir = "desc";
+    } else if (sortDir === "desc") {
+      sortDir = "asc";
+    } else {
+      sortField = "default";
+      sortDir = "desc";
+    }
+    categoryCycleIndex = 0;
+    rerenderActiveContext();
+  }
+
+  function toggleRatingSort() {
+    if (sortField !== "rating") {
+      sortField = "rating";
+      sortDir = "desc";
+    } else if (sortDir === "desc") {
+      sortDir = "asc";
+    } else {
+      sortField = "default";
+      sortDir = "desc";
+    }
+    categoryCycleIndex = 0;
+    rerenderActiveContext();
+  }
+
+  function toggleCategorySort() {
+    var cats = getUniqueCategoriesSorted(currentDisplayedRows);
+    if (!cats.length) {
+      return;
+    }
+    if (sortField !== "category") {
+      sortField = "category";
+      categoryCycleIndex = 1;
+    } else {
+      categoryCycleIndex++;
+      if (categoryCycleIndex > cats.length) {
+        categoryCycleIndex = 0;
+        sortField = "default";
+      }
+    }
+    rerenderActiveContext();
+  }
+
+  function syncSortArrowsBar(sourceRows) {
+    injectSortStyles();
     var toolbar = el("results-toolbar");
     if (!toolbar) {
       return;
     }
-    var opts = getSortOptionsForCurrentContext();
-    var validValues = {};
-    for (var i = 0; i < opts.length; i++) {
-      validValues[opts[i].value] = true;
+    var bar = el("sort-arrows-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "sort-arrows-bar";
+      bar.className = "sort-arrows-bar";
+      toolbar.appendChild(bar);
     }
-    if (!validValues[sortMode]) {
-      sortMode = "default";
-    }
+    bar.innerHTML = "";
 
-    var sel = el("sort-select");
-    if (!sel) {
-      sel = document.createElement("select");
-      sel.id = "sort-select";
-      sel.className = "sort-select";
-      sel.setAttribute("aria-label", "Сортировка");
-      sel.addEventListener("change", function () {
-        sortMode = sel.value || "default";
-        if (activeView === "search") {
-          renderView(lastSearchRows, false, lastSearchTotalCount);
-          scheduleNextPageCheck(80);
-        } else {
-          var cols = loadCollections();
-          var col = findCollection(cols, activeView);
-          var items = col && Array.isArray(col.items) ? col.items : [];
-          renderView(items, true, items.length);
-        }
-      });
-      toolbar.appendChild(sel);
-    }
+    var cats = getUniqueCategoriesSorted(sourceRows || currentDisplayedRows);
+    var activeCat =
+      sortField === "category" && categoryCycleIndex > 0 && categoryCycleIndex <= cats.length
+        ? cats[categoryCycleIndex - 1]
+        : "";
 
-    sel.innerHTML = "";
-    for (var j = 0; j < opts.length; j++) {
-      var o = document.createElement("option");
-      o.value = opts[j].value;
-      o.textContent = opts[j].label;
-      if (opts[j].value === sortMode) {
-        o.selected = true;
-      }
-      sel.appendChild(o);
-    }
+    var yearBtn = document.createElement("button");
+    yearBtn.type = "button";
+    yearBtn.className = "sort-arrow-btn" + (sortField === "year" ? " active" : "");
+    var yearGlyph = sortField === "year" ? (sortDir === "desc" ? "↓" : "↑") : "↕";
+    yearBtn.innerHTML = 'Год <span class="sort-arrow-glyph">' + yearGlyph + "</span>";
+    yearBtn.title =
+      sortField === "year" && sortDir === "desc"
+        ? "Год: от новых к старым (нажмите для обратного)"
+        : sortField === "year" && sortDir === "asc"
+        ? "Год: от старых к новым (нажмите для сброса)"
+        : "Сортировать по году";
+    yearBtn.addEventListener("click", toggleYearSort);
+    bar.appendChild(yearBtn);
+
+    var catBtn = document.createElement("button");
+    catBtn.type = "button";
+    catBtn.className = "sort-arrow-btn" + (sortField === "category" ? " active" : "");
+    var catLabel = activeCat ? "Категория: " + activeCat : "Категория";
+    var catGlyph = sortField === "category" ? "↻" : "↕";
+    catBtn.innerHTML =
+      escapeHtml(catLabel) + ' <span class="sort-arrow-glyph">' + catGlyph + "</span>";
+    catBtn.title = cats.length
+      ? "По очереди по алфавиту: " + cats.join(" → ")
+      : "Сортировать по категории";
+    catBtn.addEventListener("click", toggleCategorySort);
+    bar.appendChild(catBtn);
+
+    var ratingBtn = document.createElement("button");
+    ratingBtn.type = "button";
+    ratingBtn.className = "sort-arrow-btn" + (sortField === "rating" ? " active" : "");
+    var ratingGlyph = sortField === "rating" ? (sortDir === "desc" ? "↓" : "↑") : "↕";
+    ratingBtn.innerHTML = 'Рейтинг <span class="sort-arrow-glyph">' + ratingGlyph + "</span>";
+    ratingBtn.title =
+      sortField === "rating" && sortDir === "desc"
+        ? "Рейтинг: от большего к меньшему (нажмите для обратного)"
+        : sortField === "rating" && sortDir === "asc"
+        ? "Рейтинг: от меньшего к большему (нажмите для сброса)"
+        : "Сортировать по рейтингу";
+    ratingBtn.addEventListener("click", toggleRatingSort);
+    bar.appendChild(ratingBtn);
   }
 
   function parseYearNum(item) {
@@ -793,62 +887,57 @@
     return isNaN(n) ? -1 : n;
   }
 
-  function categoryRank(item) {
-    var cat = item ? item.category : "";
-    if (cat === "Фильм") {
-      return 1;
-    }
-    if (cat === "Сериал") {
-      return 2;
-    }
-    if (cat === "Мультфильм") {
-      return 3;
-    }
-    return 9;
-  }
-
-  function getSortedRows(rows, isCollectionMode) {
+  function getSortedRows(rows) {
     var list = Array.isArray(rows) ? rows.slice() : [];
-    if (sortMode === "default") {
+    if (sortField === "default") {
       return list;
     }
-    list.sort(function (a, b) {
-      if (sortMode === "year_desc") {
-        return parseYearNum(b) - parseYearNum(a);
-      }
-      if (sortMode === "year_asc") {
+    if (sortField === "year") {
+      list.sort(function (a, b) {
         var ya = parseYearNum(a);
         var yb = parseYearNum(b);
         if (ya === -1 && yb === -1) return 0;
         if (ya === -1) return 1;
         if (yb === -1) return -1;
-        return ya - yb;
-      }
-      if (sortMode === "category") {
-        var diff = categoryRank(a) - categoryRank(b);
-        if (diff !== 0) return diff;
-        return parseYearNum(b) - parseYearNum(a);
-      }
-      if (sortMode === "rating_desc") {
-        return parseRatingNum(b) - parseRatingNum(a);
-      }
-      if (sortMode === "rating_asc") {
+        return sortDir === "desc" ? yb - ya : ya - yb;
+      });
+      return list;
+    }
+    if (sortField === "rating") {
+      list.sort(function (a, b) {
         var ra = parseRatingNum(a);
         var rb = parseRatingNum(b);
         if (ra === -1 && rb === -1) return 0;
         if (ra === -1) return 1;
         if (rb === -1) return -1;
-        return ra - rb;
-      }
-      return 0;
-    });
-    if (isCollectionMode) {
+        return sortDir === "desc" ? rb - ra : ra - rb;
+      });
       return list;
+    }
+    if (sortField === "category") {
+      var cats = getUniqueCategoriesSorted(list);
+      var targetCat =
+        categoryCycleIndex > 0 && categoryCycleIndex <= cats.length
+          ? cats[categoryCycleIndex - 1]
+          : "";
+      if (!targetCat) {
+        return list;
+      }
+      var matched = [];
+      var rest = [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].category === targetCat) {
+          matched.push(list[i]);
+        } else {
+          rest.push(list[i]);
+        }
+      }
+      return matched.concat(rest);
     }
     return list;
   }
 
-  function updateResultsToolbar(displayTotal, hasItems) {
+  function updateResultsToolbar(displayTotal, hasItems, sourceRows) {
     var toolbar = el("results-toolbar");
     var box = el("results-count");
     if (!toolbar || !box) {
@@ -864,7 +953,7 @@
     }
     syncViewModeButtons();
     syncFeedButtons();
-    syncSortControl();
+    syncSortArrowsBar(sourceRows);
   }
 
   function toggleNewColInput() {
@@ -2039,11 +2128,12 @@
     viewMode = getEffectiveViewMode(viewMode);
     closePicker();
     out.innerHTML = "";
-    var sortedRows = getSortedRows(rows, isCollectionMode);
+    currentDisplayedRows = Array.isArray(rows) ? rows.slice() : [];
+    var sortedRows = getSortedRows(rows);
     var hasItems = Boolean(sortedRows && sortedRows.length > 0);
     var totalToShow =
       typeof displayTotal === "number" ? displayTotal : hasItems ? sortedRows.length : 0;
-    updateResultsToolbar(totalToShow, hasItems);
+    updateResultsToolbar(totalToShow, hasItems, currentDisplayedRows);
     if (!hasItems) {
       return;
     }
@@ -2276,7 +2366,7 @@
           renderView(lastSearchRows, false, lastSearchTotalCount);
         } else if (mapped.length > 0) {
           lastSearchRows = lastSearchRows.concat(mapped);
-          updateResultsToolbar(lastSearchTotalCount, lastSearchRows.length > 0);
+          updateResultsToolbar(lastSearchTotalCount, lastSearchRows.length > 0, lastSearchRows);
           appendRowsToView(mapped, prevLen, false);
         }
 
@@ -2297,7 +2387,9 @@
     var inp = el("q");
     var q = inp ? String(inp.value || "").trim() : "";
     feedMode = "search";
-    sortMode = "default";
+    sortField = "default";
+    sortDir = "desc";
+    categoryCycleIndex = 0;
     lastSearchQuery = q;
     currentPage = 1;
     totalPages = 1;
@@ -2316,7 +2408,9 @@
       premieresMonthOffset = 0;
     }
     feedMode = "premieres";
-    sortMode = "default";
+    sortField = "default";
+    sortDir = "desc";
+    categoryCycleIndex = 0;
     lastSearchQuery = "";
     currentPage = 1;
     totalPages = 1;
@@ -2335,7 +2429,9 @@
       popularStartPage = 1;
     }
     feedMode = "popular";
-    sortMode = "default";
+    sortField = "default";
+    sortDir = "desc";
+    categoryCycleIndex = 0;
     lastSearchQuery = "";
     currentPage = 1;
     totalPages = 1;
@@ -2571,6 +2667,7 @@
     if (document.body) {
       document.body.classList.toggle("is-mobile", isMob);
     }
+    injectSortStyles();
     initPersistentCaches();
     getCurrentApiKey();
     syncClearQueryButton();
