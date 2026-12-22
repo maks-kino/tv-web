@@ -591,27 +591,30 @@
 
   async function probeManifestOnClient(token, targetUrl, chName) {
     if (!isMobileDevice() || !targetUrl) return;
+    const started = Date.now();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 7000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
     try {
       const resp = await fetch(targetUrl, {
         cache: "no-store",
         signal: controller ? controller.signal : undefined
       });
       if (timer) clearTimeout(timer);
+      const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
       const body = await resp.text().catch(() => "");
       const hasM3u = body.includes("#EXTM3U");
       setStatus(
-        `«${chName}»: fetch HTTP ${resp.status}, #EXTM3U=${hasM3u ? "да" : "нет"} (${body.slice(0, 60).replace(/\s+/g, " ")})`,
+        `«${chName}»: fetch ${elapsed}мс HTTP ${resp.status}, #EXTM3U=${hasM3u ? "да" : "нет"}`,
         resp.ok && hasM3u ? "info" : "error",
         9000
       );
     } catch (err) {
       if (timer) clearTimeout(timer);
+      const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
       const errName = err && err.name ? err.name : "FetchError";
-      setStatus(`«${chName}»: fetch с телефона упал (${errName}).`, "error", 9000);
+      setStatus(`«${chName}»: fetch ${elapsed}мс (${errName}).`, "error", 9000);
     }
   }
 
@@ -626,8 +629,7 @@
         "error",
         8000
       );
-      probeManifestOnClient(token, activeUrl, chName);
-    }, 9000);
+    }, 15000);
   }
 
   function startHlsStream(token, url, chName, originalUrl) {
@@ -642,10 +644,10 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: 12000,
+      manifestLoadingTimeOut: mobile ? 18000 : 12000,
       manifestLoadingMaxRetry: mobile ? 1 : 4,
-      manifestLoadingRetryDelay: 1200,
-      fragLoadingTimeOut: 15000,
+      manifestLoadingRetryDelay: 1500,
+      fragLoadingTimeOut: mobile ? 20000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
