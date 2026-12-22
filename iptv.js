@@ -18,7 +18,6 @@
   let streamStartedAt = 0;
   let waitHeartbeatTimer = null;
   let errorSeq = 0;
-  let errorLogVisible = false;
   const blockedProxies = new Set();
 
   let playQueue = [];
@@ -38,26 +37,16 @@
   const uploadControls = document.getElementById("uploadControls");
   const activeSourceBox = document.getElementById("activeSourceBox");
   const activeSourceText = document.getElementById("activeSourceText");
-  const btnToggleErrors = document.getElementById("btnToggleErrors");
   const savedPlaylistsBar = document.getElementById("savedPlaylistsBar");
   const folderList = document.getElementById("folderList");
   const channelList = document.getElementById("channelList");
   const channelColTitle = document.getElementById("channelColTitle");
   const playerStage = document.getElementById("playerStage");
+  const playerCloseBtn = document.getElementById("playerCloseBtn");
   const osdBadge = document.getElementById("osdBadge");
   const osdTitle = document.getElementById("osdTitle");
   const osdSub = document.getElementById("osdSub");
   const videoEl = document.getElementById("videoEl");
-
-  function syncErrorStackVisibility() {
-    const pageStack = document.getElementById("iptvPageErrorStack");
-    if (pageStack) {
-      pageStack.style.display = errorLogVisible && pageStack.childElementCount > 0 ? "block" : "none";
-    }
-    if (btnToggleErrors) {
-      btnToggleErrors.textContent = errorLogVisible ? "Скрыть ошибки" : "Показать ошибки";
-    }
-  }
 
   function ensureErrorStack() {
     const oldPlayerStack = document.getElementById("iptvPlayerErrorStack");
@@ -65,7 +54,7 @@
 
     let pageStack = document.getElementById("iptvPageErrorStack");
     if (!pageStack) {
-      const iptvRoot = document.getElementById("viewIptv");
+      const banner = document.getElementById("statusBanner");
       pageStack = document.createElement("div");
       pageStack.id = "iptvPageErrorStack";
       pageStack.style.cssText =
@@ -73,38 +62,35 @@
         "background:rgba(69,10,10,0.92);border:1px solid rgba(248,113,113,0.65);" +
         "color:#fecaca;font-size:12px;line-height:1.45;max-height:180px;overflow-y:auto;" +
         "font-family:Consolas,monospace;white-space:pre-wrap;word-break:break-word;";
-      if (activeSourceBox && activeSourceBox.parentNode) {
-        activeSourceBox.insertAdjacentElement("afterend", pageStack);
-      } else if (iptvRoot) {
-        iptvRoot.prepend(pageStack);
+      if (banner && banner.parentNode) {
+        banner.insertAdjacentElement("afterend", pageStack);
+      } else {
+        document.body.prepend(pageStack);
       }
     }
-    syncErrorStackVisibility();
     return pageStack;
   }
 
   function pushPersistentLog(msg, kind) {
     const pageStack = ensureErrorStack();
-    if (!pageStack) return;
     const now = new Date();
     const ts = now.toTimeString().slice(0, 8);
     const prefix = kind === "ok" ? "OK" : kind === "error" ? "ERR" : "INF";
     const line = `#${++errorSeq} [${ts}] [${prefix}] ${msg}`;
 
+    pageStack.style.display = "block";
     const row = document.createElement("div");
     row.textContent = line;
     if (kind === "ok") row.style.color = "#86efac";
     else if (kind === "info") row.style.color = "#fde68a";
     pageStack.appendChild(row);
     pageStack.scrollTop = pageStack.scrollHeight;
-    syncErrorStackVisibility();
   }
 
   function clearPersistentLog() {
     const pageStack = ensureErrorStack();
-    if (!pageStack) return;
     pageStack.innerHTML = "";
-    syncErrorStackVisibility();
+    pageStack.style.display = "none";
   }
 
   function clearWaitHeartbeat() {
@@ -250,7 +236,6 @@
   window.MaxTV.getAccount = currentAccountName;
   window.MaxTV.userKey = userKey;
   window.MaxTV.clearErrorLog = clearPersistentLog;
-  window.MaxTV.closePlayer = () => closePlayer(false);
   window.MaxTV.setHlsProxy = function (prefix) {
     try {
       if (prefix) localStorage.setItem(STORAGE_CUSTOM_PROXY, String(prefix).trim());
@@ -423,8 +408,6 @@
     setHidden(uploadControls, false);
     setHidden(activeSourceBox, true);
     if (activeSourceText) activeSourceText.textContent = "";
-    errorLogVisible = false;
-    syncErrorStackVisibility();
     renderSavedBar();
     renderTree();
   }
@@ -656,7 +639,7 @@
     }
   }
 
-  function startNativeHls(token, url) {
+  function startNativeHls(token, url, chName) {
     if (!videoEl || !url) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     streamStartedAt = Date.now();
@@ -749,14 +732,14 @@
     const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
 
     if (isMobileDevice() && canNative) {
-      startNativeHls(token, targetUrl);
+      startNativeHls(token, targetUrl, ch.name || "Канал");
       return;
     }
 
     if (isHlsUrl(url) && startHlsStream(token, targetUrl, ch.name || "Канал")) return;
 
     if (canNative) {
-      startNativeHls(token, targetUrl);
+      startNativeHls(token, targetUrl, ch.name || "Канал");
       return;
     }
 
@@ -814,12 +797,7 @@
     });
   }
 
-  if (btnToggleErrors) {
-    btnToggleErrors.addEventListener("click", () => {
-      errorLogVisible = !errorLogVisible;
-      syncErrorStackVisibility();
-    });
-  }
+  if (playerCloseBtn) playerCloseBtn.addEventListener("click", () => closePlayer(false));
 
   if (videoEl) {
     videoEl.addEventListener("playing", () => {
@@ -941,9 +919,6 @@
       const btn = document.getElementById(btnId);
       if (!btn) continue;
       btn.addEventListener("click", () => {
-        if (viewId === "viewMovies" && isPlayerOpen) {
-          closePlayer(false);
-        }
         if (window.TVApp && typeof window.TVApp.switchMainTab === "function") {
           window.TVApp.switchMainTab(viewId);
         } else {
