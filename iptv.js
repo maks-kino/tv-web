@@ -1,5 +1,6 @@
 (function () {
   const STORAGE_ACCOUNT = "maxtv_account_v1";
+  const DEFAULT_WORKER_PROXY = "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
 
   let account = localStorage.getItem(STORAGE_ACCOUNT) || "Гость";
   let channels = [];
@@ -13,6 +14,7 @@
   let hlsFallbackTried = false;
   let mediaRecoverTried = false;
   let proxyRetryIndex = 0;
+  let mobileStallTimer = null;
 
   let playQueue = [];
   let playIndex = -1;
@@ -62,6 +64,17 @@
   function setHidden(node, hidden) {
     if (!node) return;
     node.classList.toggle("hidden", Boolean(hidden));
+  }
+
+  function isMobileDevice() {
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 680;
+  }
+
+  function clearMobileStallTimer() {
+    if (mobileStallTimer) {
+      clearTimeout(mobileStallTimer);
+      mobileStallTimer = null;
+    }
   }
 
   function ensureChannelHeaderControls() {
@@ -499,6 +512,7 @@
   }
 
   function destroyPlayer() {
+    clearMobileStallTimer();
     if (hls) {
       try { hls.destroy(); } catch (_) {}
       hls = null;
@@ -511,12 +525,13 @@
   }
 
   function applyDefaultVolume() {
-    if (!videoEl) return;
+    if (!videoEl || isMobileDevice()) return;
     videoEl.muted = false;
     videoEl.volume = 0.5;
   }
 
   function requestStageFullscreenNow() {
+    if (isMobileDevice()) return;
     const currentFs = document.fullscreenElement || document.webkitFullscreenElement;
     const targets = [playerStage, videoEl].filter(Boolean);
     for (const target of targets) {
@@ -550,6 +565,7 @@
     }
     const single = String(window.MAXTV_HLS_PROXY || cfgObj.hlsProxy || "").trim();
     if (single) list.push(single);
+    if (!list.length && isMobileDevice()) list.push(DEFAULT_WORKER_PROXY);
     return Array.from(new Set(list));
   }
 
@@ -567,6 +583,27 @@
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
+  function armMobileStallWatchdog(chName, originalUrl) {
+    clearMobileStallTimer();
+    if (!isMobileDevice() || !videoEl) return;
+    mobileStallTimer = setTimeout(() => {
+      if (!isPlayerOpen || !videoEl) return;
+      if (videoEl.readyState >= 2 && !videoEl.paused) return;
+      const proxies = getProxyList();
+      const isMixed = location.protocol === "https:" && /^http:\/\//i.test(originalUrl || "");
+      if (originalUrl && proxyRetryIndex < proxies.length) {
+        const prefix = proxies[proxyRetryIndex++];
+        setStatus(`Мобильный поток «${chName}» не стартовал — пробуем прокси #${proxyRetryIndex}...`, "info", 3500);
+        startHlsStream(applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
+        return;
+      }
+      const hint = isMixed
+        ? " (HTTP-поток блокируется на HTTPS-странице)"
+        : " (поток не отвечает или блокируется CORS)";
+      setStatus(`Канал «${chName}» не открылся на телефоне${hint}.`, "error", 7000);
+    }, 9000);
+  }
+
   function startHlsStream(url, chName, originalUrl) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) {
@@ -574,16 +611,20 @@
       hls = null;
     }
     mediaRecoverTried = false;
+    const mobile = isMobileDevice();
     hls = new window.Hls({
-      enableWorker: true,
+      enableWorker: !mobile,
       lowLatencyMode: false,
-      backBufferLength: 30,
+      backBufferLength: mobile ? 15 : 30,
+      manifestLoadingTimeOut: mobile ? 10000 : 10000,
+      fragLoadingTimeOut: mobile ? 12000 : 20000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
     });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
+    armMobileStallWatchdog(chName, originalUrl);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       applyDefaultVolume();
@@ -592,6 +633,7 @@
 
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (!data || !data.fatal || !hls) return;
+      clearMobileStallTimer();
       const details = data.details || "error";
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
@@ -650,7 +692,9 @@
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       videoEl.src = startUrl;
+      armMobileStallWatchdog(ch.name || "Канал", url);
       videoEl.addEventListener("loadedmetadata", () => {
+        clearMobileStallTimer();
         applyDefaultVolume();
         tryPlayPlayPromise();
       }, { once: true });
@@ -664,7 +708,9 @@
     else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
     videoEl.appendChild(source);
     videoEl.src = startUrl;
+    armMobileStallWatchdog(ch.name || "Канал", url);
     videoEl.addEventListener("loadedmetadata", () => {
+      clearMobileStallTimer();
       applyDefaultVolume();
       tryPlayPlayPromise();
     }, { once: true });
@@ -679,7 +725,9 @@
     persistFolderState();
     try { history.pushState({ maxtvPlayer: true }, "", location.href); historyPushed = true; } catch (_) { historyPushed = false; }
     playerStage.classList.add("open");
-    requestStageFullscreenNow();
+    if (!isMobileDevice()) {
+      requestStageFullscreenNow();
+    }
     playChannelAt(index);
   }
 
@@ -716,16 +764,25 @@
   if (playerCloseBtn) playerCloseBtn.addEventListener("click", () => closePlayer(false));
 
   if (videoEl) {
+    videoEl.addEventListener("playing", clearMobileStallTimer);
+    videoEl.addEventListener("canplay", clearMobileStallTimer);
+
     videoEl.addEventListener("error", () => {
       if (!isPlayerOpen || !playQueue.length) return;
+      clearMobileStallTimer();
       const ch = playQueue[playIndex] || {};
       const url = (ch.url || "").trim();
       const err = videoEl.error;
       const code = err ? err.code : 0;
+      const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
 
       if (code === 4 && !hls && !hlsFallbackTried && url && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
-        if (startHlsStream(url, ch.name || "Канал", url)) return;
+        const proxies = getProxyList();
+        const fallbackUrl = (isMobileDevice() && isMixed && proxies.length)
+          ? applyProxyPrefix(proxies[0], url)
+          : url;
+        if (startHlsStream(fallbackUrl, ch.name || "Канал", url)) return;
       }
 
       let msg = "Ошибка воспроизведения потока.";
@@ -758,7 +815,7 @@
   window.addEventListener("popstate", () => { if (isPlayerOpen) closePlayer(true); });
   const handleFullscreenExit = () => {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    if (!fsEl && isPlayerOpen) closePlayer(false);
+    if (!fsEl && isPlayerOpen && !isMobileDevice()) closePlayer(false);
   };
   document.addEventListener("fullscreenchange", handleFullscreenExit);
   document.addEventListener("webkitfullscreenchange", handleFullscreenExit);
