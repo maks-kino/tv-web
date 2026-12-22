@@ -593,7 +593,7 @@
     if (!isMobileDevice() || !targetUrl) return;
     const started = Date.now();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 7000) : null;
     try {
       const resp = await fetch(targetUrl, {
         cache: "no-store",
@@ -602,21 +602,11 @@
       if (timer) clearTimeout(timer);
       const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
-      let sample = "";
-      if (resp.body && typeof resp.body.getReader === "function") {
-        const reader = resp.body.getReader();
-        const chunk = await reader.read().catch(() => ({ done: true }));
-        try { reader.cancel(); } catch (_) {}
-        if (chunk && chunk.value) {
-          sample = new TextDecoder().decode(chunk.value);
-        }
-      } else {
-        sample = await resp.text().catch(() => "");
-      }
-      const hasM3u = sample.includes("#EXTM3U");
+      const body = await resp.text().catch(() => "");
+      const hasM3u = body.includes("#EXTM3U");
       const cfRay = resp.headers.get("cf-ray") || "-";
       setStatus(
-        `«${chName}»: прокси ${elapsed}мс HTTP ${resp.status} ray=${cfRay} #EXTM3U=${hasM3u ? "да" : "нет"}`,
+        `«${chName}»: fetch ${elapsed}мс HTTP ${resp.status} ray=${cfRay} #EXTM3U=${hasM3u ? "да" : "нет"}`,
         resp.ok && hasM3u ? "info" : "error",
         9000
       );
@@ -625,7 +615,7 @@
       const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
       const errName = err && err.name ? err.name : "FetchError";
-      setStatus(`«${chName}»: прокси ${elapsed}мс (${errName}).`, "error", 9000);
+      setStatus(`«${chName}»: fetch ${elapsed}мс (${errName}).`, "error", 9000);
     }
   }
 
@@ -636,12 +626,12 @@
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       setStatus(
-        `Канал «${chName}» ещё не дал кадры (readyState=${videoEl.readyState}, netState=${videoEl.networkState}) — проверяем прокси...`,
-        "info",
+        `Канал «${chName}» не открылся на телефоне (readyState=${videoEl.readyState}, netState=${videoEl.networkState}).`,
+        "error",
         8000
       );
       probeManifestOnClient(token, activeUrl, chName);
-    }, 14000);
+    }, 10000);
   }
 
   function startHlsStream(token, url, chName, originalUrl) {
@@ -656,10 +646,10 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 20000 : 12000,
-      manifestLoadingMaxRetry: mobile ? 1 : 4,
-      manifestLoadingRetryDelay: 1500,
-      fragLoadingTimeOut: mobile ? 22000 : 15000,
+      manifestLoadingTimeOut: mobile ? 9500 : 12000,
+      manifestLoadingMaxRetry: mobile ? 0 : 4,
+      manifestLoadingRetryDelay: 1200,
+      fragLoadingTimeOut: mobile ? 14000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
@@ -682,8 +672,8 @@
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 0 || data.response.code === 429 || data.response.code >= 500);
-        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry) {
+        const shouldRetry5xx = data.response && (data.response.code === 429 || data.response.code >= 500);
+        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry5xx && !manifestRetryTried) {
           manifestRetryTried = true;
           const sep = url.includes("?") ? "&" : "?";
           const retryUrl = `${url}${sep}_t=${Date.now()}`;
