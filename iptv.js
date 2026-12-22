@@ -589,11 +589,11 @@
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  async function probeManifestOnClient(token, targetUrl, chName, originalUrl) {
+  async function probeManifestOnClient(token, targetUrl, chName) {
     if (!isMobileDevice() || !targetUrl) return;
     const started = Date.now();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
     try {
       const resp = await fetch(targetUrl, {
         cache: "no-store",
@@ -625,27 +625,23 @@
       const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
       const errName = err && err.name ? err.name : "FetchError";
-      setStatus(`«${chName}»: прокси ${elapsed}мс (${errName}) — сеть/TLS блокирует workers.dev на телефоне.`, "error", 9000);
-      if (originalUrl && /^https:\/\//i.test(originalUrl) && !hlsFallbackTried) {
-        hlsFallbackTried = true;
-        startHlsStream(token, originalUrl, chName, originalUrl);
-      }
+      setStatus(`«${chName}»: прокси ${elapsed}мс (${errName}).`, "error", 9000);
     }
   }
 
-  function armMobileStallWatchdog(token, chName, activeUrl, originalUrl) {
+  function armMobileStallWatchdog(token, chName, activeUrl) {
     clearMobileStallTimer();
     if (!isMobileDevice() || !videoEl) return;
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       setStatus(
-        `Канал «${chName}» не дал кадры (readyState=${videoEl.readyState}, netState=${videoEl.networkState}) — проверяем прокси...`,
+        `Канал «${chName}» ещё не дал кадры (readyState=${videoEl.readyState}, netState=${videoEl.networkState}) — проверяем прокси...`,
         "info",
         8000
       );
-      probeManifestOnClient(token, activeUrl, chName, originalUrl);
-    }, 12000);
+      probeManifestOnClient(token, activeUrl, chName);
+    }, 14000);
   }
 
   function startHlsStream(token, url, chName, originalUrl) {
@@ -660,17 +656,17 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 18000 : 12000,
-      manifestLoadingMaxRetry: mobile ? 0 : 4,
-      manifestLoadingRetryDelay: 1200,
-      fragLoadingTimeOut: mobile ? 20000 : 15000,
+      manifestLoadingTimeOut: mobile ? 20000 : 12000,
+      manifestLoadingMaxRetry: mobile ? 1 : 4,
+      manifestLoadingRetryDelay: 1500,
+      fragLoadingTimeOut: mobile ? 22000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
     });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
-    armMobileStallWatchdog(token, chName, url, originalUrl);
+    armMobileStallWatchdog(token, chName, url);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
@@ -686,6 +682,17 @@
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 0 || data.response.code === 429 || data.response.code >= 500);
+        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry) {
+          manifestRetryTried = true;
+          const sep = url.includes("?") ? "&" : "?";
+          const retryUrl = `${url}${sep}_t=${Date.now()}`;
+          try { hls.destroy(); } catch (_) {}
+          hls = null;
+          setStatus(`Манифест «${chName}»${code} — повтор...`, "info", 3500);
+          startHlsStream(token, retryUrl, chName, originalUrl);
+          return;
+        }
         const proxies = getProxyList();
         if (originalUrl && !isAlreadyProxied(url) && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
@@ -696,7 +703,7 @@
           return;
         }
         setStatus(`Ошибка загрузки потока «${chName}» (${details}${code}).`, "error", 8000);
-        probeManifestOnClient(token, url, chName, originalUrl);
+        probeManifestOnClient(token, url, chName);
         try { hls.destroy(); } catch (_) {}
         hls = null;
       } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
@@ -741,7 +748,7 @@
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       videoEl.src = startUrl;
-      armMobileStallWatchdog(token, ch.name || "Канал", startUrl, url);
+      armMobileStallWatchdog(token, ch.name || "Канал", startUrl);
       videoEl.addEventListener("loadedmetadata", () => {
         if (token !== activeStreamToken) return;
         clearMobileStallTimer();
@@ -758,7 +765,7 @@
     else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
     videoEl.appendChild(source);
     videoEl.src = startUrl;
-    armMobileStallWatchdog(token, ch.name || "Канал", startUrl, url);
+    armMobileStallWatchdog(token, ch.name || "Канал", startUrl);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
@@ -859,4 +866,114 @@
       if (!t) return;
       const dx = t.clientX - touchStartX;
       const dy = t.clientY - touchStartY;
-      if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) *
+      if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.4) stepChannel(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  }
+
+  window.addEventListener("popstate", () => { if (isPlayerOpen) closePlayer(true); });
+  const handleFullscreenExit = () => {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fsEl && isPlayerOpen && !isMobileDevice()) closePlayer(false);
+  };
+  document.addEventListener("fullscreenchange", handleFullscreenExit);
+  document.addEventListener("webkitfullscreenchange", handleFullscreenExit);
+  document.addEventListener("keydown", (e) => {
+    if (!isPlayerOpen) return;
+    if (e.key === "ArrowRight" || e.key === "ChannelUp" || e.keyCode === 39 || e.keyCode === 427) { e.preventDefault(); stepChannel(1); return; }
+    if (e.key === "ArrowLeft" || e.key === "ChannelDown" || e.keyCode === 37 || e.keyCode === 428) { e.preventDefault(); stepChannel(-1); return; }
+    if (e.key === "Escape" || e.key === "Backspace" || e.key === "BrowserBack" || e.keyCode === 4 || e.keyCode === 461) { e.preventDefault(); closePlayer(false); }
+  });
+
+  const btnViewList = document.getElementById("btnViewList");
+  const btnViewGrid = document.getElementById("btnViewGrid");
+  ensureChannelHeaderControls();
+
+  if (btnViewList) {
+    btnViewList.addEventListener("click", () => { viewMode = "list"; ensureChannelHeaderControls(); renderTree(); });
+  }
+  if (btnViewGrid) {
+    btnViewGrid.addEventListener("click", () => { viewMode = "grid"; ensureChannelHeaderControls(); renderTree(); });
+  }
+
+  const btnClearSource = document.getElementById("btnClearSource");
+  if (btnClearSource) btnClearSource.addEventListener("click", clearActiveSource);
+
+  const fileInput = document.getElementById("fileInput");
+  if (fileInput) {
+    fileInput.addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        registerAndActivatePlaylist(f.name, "file", parseM3U(text, "Без папки", ""), "");
+        setStatus(`Загружен плейлист: ${f.name}`, "ok", 3000);
+      } catch (err) {
+        setStatus("Ошибка чтения M3U: " + (err && err.message ? err.message : err), "error", 4500);
+      }
+      e.target.value = "";
+    });
+  }
+
+  const btnLoadUrl = document.getElementById("btnLoadUrl");
+  if (btnLoadUrl) {
+    btnLoadUrl.addEventListener("click", async () => {
+      const urlInput = document.getElementById("urlInput");
+      const url = urlInput ? urlInput.value.trim() : "";
+      if (!url) return;
+      try {
+        let resp;
+        try {
+          resp = await fetch(url);
+        } catch (netErr) {
+          const proxies = getProxyList();
+          if (!proxies.length) throw netErr;
+          let lastErr = netErr;
+          for (const prefix of proxies) {
+            try {
+              resp = await fetch(applyProxyPrefix(prefix, url));
+              lastErr = null;
+              break;
+            } catch (pErr) {
+              lastErr = pErr;
+            }
+          }
+          if (lastErr) throw lastErr;
+        }
+        const text = await resp.text();
+        registerAndActivatePlaylist(url, "url", parseM3U(text, "Без папки", url), url);
+        setStatus("Плейлист загружен.", "ok", 2500);
+      } catch (err) {
+        setStatus("Ошибка загрузки M3U (возможно CORS): " + (err && err.message ? err.message : err), "error", 5000);
+      }
+    });
+  }
+
+  const tabPairs = [
+    [["tabIptv", "tab-iptv"], "viewIptv"],
+    [["tabMovies", "tab-movies"], "viewMovies"],
+    [["tabTorrents", "tab-torrents"], "viewTorrents"]
+  ];
+  for (const [btnIds, viewId] of tabPairs) {
+    for (const btnId of btnIds) {
+      const btn = document.getElementById(btnId);
+      if (!btn) continue;
+      btn.addEventListener("click", () => {
+        if (window.TVApp && typeof window.TVApp.switchMainTab === "function") {
+          window.TVApp.switchMainTab(viewId);
+        } else {
+          for (const [ids, v] of tabPairs) {
+            const sec = document.getElementById(v);
+            if (sec) sec.classList.toggle("hidden", v !== viewId);
+            for (const id of ids) {
+              const b = document.getElementById(id);
+              if (b) b.classList.toggle("active", b === btn);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  window.MaxTV.reloadUserState = loadUserState;
+  loadUserState();
+})();
