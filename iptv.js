@@ -148,12 +148,25 @@
       btnList.classList.add("iptv-icon-btn");
       btnList.setAttribute("aria-label", "Список");
       btnList.title = "Список";
+      btnList.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        '<rect x="3" y="4.5" width="14" height="2.2" rx="1.1"></rect>' +
+        '<rect x="3" y="8.9" width="14" height="2.2" rx="1.1"></rect>' +
+        '<rect x="3" y="13.3" width="14" height="2.2" rx="1.1"></rect>' +
+        "</svg>";
       btnList.classList.toggle("active", viewMode === "list");
     }
     if (btnGrid) {
       btnGrid.classList.add("iptv-icon-btn");
       btnGrid.setAttribute("aria-label", "Плитка");
       btnGrid.title = "Плитка";
+      btnGrid.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        '<rect x="3.5" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="11.3" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="3.5" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
+        "</svg>";
       btnGrid.classList.toggle("active", viewMode === "grid");
     }
   }
@@ -587,14 +600,6 @@
     if (!originalUrl || hlsFallbackTried) return false;
     hlsFallbackTried = true;
 
-    const proxies = getProxyList(true);
-    for (const prefix of proxies) {
-      const proxied = applyProxyPrefix(prefix, originalUrl);
-      if (proxied !== originalUrl && startHlsStream(token, proxied, chName, originalUrl, prefix)) {
-        return true;
-      }
-    }
-
     const httpsDirect = originalUrl.replace(/^http:\/\//i, "https://");
     if (httpsDirect !== originalUrl && startHlsStream(token, httpsDirect, chName, httpsDirect, "")) {
       return true;
@@ -616,9 +621,9 @@
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       if (!tryNextMobileFallback(token, chName, originalUrl)) {
-        setStatus(`Поток «${chName}» долго отвечает (${activeUrl}).`, "error", 7000);
+        setStatus(`Поток «${chName}» не отвечает через прокси (источник недоступен или блокирует запрос).`, "error", 7000);
       }
-    }, 9000);
+    }, 5500);
   }
 
   function startHlsStream(token, url, chName, originalUrl, proxyPrefixUsed) {
@@ -634,10 +639,10 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 15000 : 12000,
-      manifestLoadingMaxRetry: mobile ? 1 : 4,
-      manifestLoadingRetryDelay: 1000,
-      fragLoadingTimeOut: mobile ? 20000 : 15000,
+      manifestLoadingTimeOut: mobile ? 6000 : 12000,
+      manifestLoadingMaxRetry: mobile ? 0 : 3,
+      manifestLoadingRetryDelay: 800,
+      fragLoadingTimeOut: mobile ? 12000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
@@ -665,7 +670,7 @@
           blockedProxies.add(proxyPrefixUsed);
         }
 
-        const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 0 || data.response.code === 429 || data.response.code >= 500);
+        const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 429 || data.response.code >= 500);
         if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry) {
           manifestRetryTried = true;
           const sep = url.includes("?") ? "&" : "?";
