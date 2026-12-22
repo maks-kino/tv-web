@@ -13,10 +13,8 @@
   let viewMode = "list";
   let channelSearchQuery = "";
   let hls = null;
-  let hlsFallbackTried = false;
+  let fallbackTried = false;
   let mediaRecoverTried = false;
-  let manifestRetryTried = false;
-  let proxyRetryIndex = 0;
   let mobileStallTimer = null;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
@@ -52,7 +50,7 @@
 
   function setStatus(msg, kind, timeoutMs) {
     if (window.TVApp && typeof window.TVApp.setStatus === "function") {
-      window.TVApp.setStatus(msg, kind || "info", timeoutMs || 7000);
+      window.TVApp.setStatus(msg, kind || "info", timeoutMs || 5000);
     }
   }
 
@@ -549,218 +547,135 @@
     return /\.m3u8($|\?)/i.test(url) || /\/hls\//i.test(url) || /format=m3u8/i.test(url) || /type=m3u8/i.test(url) || /m3u8/i.test(url);
   }
 
-  function getProxyList(includeBlocked) {
-    const list = [];
+  function getProxyPrefix() {
     const cfgObj = window.TV_CONFIG || {};
     try {
       const saved = String(localStorage.getItem(STORAGE_CUSTOM_PROXY) || "").trim();
-      if (saved) list.push(saved);
+      if (saved && !blockedProxies.has(saved)) return saved;
     } catch (_) {}
-    if (Array.isArray(window.MAXTV_HLS_PROXIES)) {
-      for (const p of window.MAXTV_HLS_PROXIES) if (p) list.push(String(p).trim());
-    }
-    if (Array.isArray(cfgObj.hlsProxies)) {
-      for (const p of cfgObj.hlsProxies) if (p) list.push(String(p).trim());
-    }
     const single = String(window.MAXTV_HLS_PROXY || cfgObj.hlsProxy || "").trim();
-    if (single) list.push(single);
-    if (!list.length) list.push(DEFAULT_WORKER_PROXY);
-    const unique = Array.from(new Set(list));
-    if (includeBlocked) return unique;
-    const filtered = unique.filter((p) => !blockedProxies.has(p));
-    return filtered.length ? filtered : unique;
+    if (single && !blockedProxies.has(single)) return single;
+    if (!blockedProxies.has(DEFAULT_WORKER_PROXY)) return DEFAULT_WORKER_PROXY;
+    return "";
   }
 
   function applyProxyPrefix(prefix, url) {
     if (!prefix || !url || isAlreadyProxied(url) || url.startsWith(prefix)) return url;
-    try {
-      new URL(prefix);
-    } catch (_) {
-      return url;
-    }
-    if (prefix.includes("{url}")) {
-      return prefix.replace("{url}", encodeURIComponent(url));
-    }
+    try { new URL(prefix); } catch (_) { return url; }
+    if (prefix.includes("{url}")) return prefix.replace("{url}", encodeURIComponent(url));
     return prefix + encodeURIComponent(url);
   }
 
-  function tryPlayPlayPromise() {
+  function playWhenReady() {
     if (!videoEl) return;
     const p = videoEl.play();
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  function tryNativeHlsFallback(token, url, chName) {
+  function startNativeHls(token, url, chName) {
     if (!videoEl || !url) return false;
-    if (isHttpsPage() && /^http:\/\//i.test(url)) return false;
-    if (hls) {
-      try { hls.destroy(); } catch (_) {}
-      hls = null;
-    }
+    if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     videoEl.src = url;
-    setStatus(`Нативный плеер для «${chName}»...`, "info", 5000);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
-      tryPlayPlayPromise();
+      playWhenReady();
     }, { once: true });
-    tryPlayPlayPromise();
+    playWhenReady();
+    setStatus(`Запуск «${chName}»...`, "info", 3000);
     return true;
   }
 
-  function tryNextMobileFallback(token, chName, originalUrl) {
-    if (!originalUrl || hlsFallbackTried) return false;
-    hlsFallbackTried = true;
+  function runFastFallback(token, chName, originalUrl, proxyUsed) {
+    if (fallbackTried || token !== activeStreamToken) return false;
+    fallbackTried = true;
+    if (proxyUsed) blockedProxies.add(proxyUsed);
 
-    const httpsDirect = originalUrl.replace(/^http:\/\//i, "https://");
-    if (httpsDirect !== originalUrl && startHlsStream(token, httpsDirect, chName, httpsDirect, "")) {
-      return true;
-    }
-    if (!isHttpsPage() && startHlsStream(token, originalUrl, chName, originalUrl, "")) {
-      return true;
+    const httpsUrl = originalUrl.replace(/^http:\/\//i, "https://");
+    const targetUrl = isHttpsPage() ? httpsUrl : originalUrl;
+
+    if (window.Hls && window.Hls.isSupported()) {
+      return startHlsStream(token, targetUrl, chName, originalUrl, "");
     }
     if (videoEl && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
-      const nativeUrl = isHttpsPage() ? httpsDirect : originalUrl;
-      return tryNativeHlsFallback(token, nativeUrl, chName);
+      return startNativeHls(token, targetUrl, chName);
     }
     return false;
   }
 
-  function armMobileStallWatchdog(token, chName, activeUrl, originalUrl) {
+  function armFastStallWatchdog(token, chName, originalUrl, proxyUsed) {
     clearMobileStallTimer();
     if (!isMobileDevice() || !videoEl) return;
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
-      if (!tryNextMobileFallback(token, chName, originalUrl)) {
-        setStatus(`Мобильная сеть: прокси не ответил за 5.5 с (${activeUrl}).`, "error", 8000);
+      if (!runFastFallback(token, chName, originalUrl, proxyUsed)) {
+        setStatus(`Поток «${chName}» не ответил в мобильной сети.`, "error", 5000);
       }
-    }, 5500);
+    }, 2800);
   }
 
-  function startHlsStream(token, url, chName, originalUrl, proxyPrefixUsed) {
+  function startHlsStream(token, url, chName, originalUrl, proxyUsed) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
-    if (hls) {
-      try { hls.destroy(); } catch (_) {}
-      hls = null;
-    }
+    if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
     streamStartedAt = Date.now();
     const mobile = isMobileDevice();
+
     hls = new window.Hls({
       enableWorker: !mobile,
       lowLatencyMode: false,
-      backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 6000 : 12000,
-      manifestLoadingMaxRetry: mobile ? 0 : 3,
-      manifestLoadingRetryDelay: 800,
-      fragLoadingTimeOut: mobile ? 12000 : 15000,
-      xhrSetup: function (xhr) {
-        xhr.withCredentials = false;
-      }
+      backBufferLength: mobile ? 12 : 30,
+      manifestLoadingTimeOut: mobile ? 3500 : 10000,
+      manifestLoadingMaxRetry: 0,
+      fragLoadingTimeOut: mobile ? 7000 : 12000,
+      xhrSetup: function (xhr) { xhr.withCredentials = false; }
     });
+
     hls.loadSource(url);
     hls.attachMedia(videoEl);
-    armMobileStallWatchdog(token, chName, url, originalUrl);
+    armFastStallWatchdog(token, chName, originalUrl, proxyUsed);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
-      tryPlayPlayPromise();
+      playWhenReady();
     });
 
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (token !== activeStreamToken || !data || !data.fatal || !hls) return;
       clearMobileStallTimer();
-      const details = data.details || "error";
-      const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
-      const elapsedMs = Date.now() - streamStartedAt;
-      const isInstantProxyTypeError = Boolean(proxyPrefixUsed) && elapsedMs <= 2000 && (!data.response || data.response.code === 0);
 
-      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        if (isInstantProxyTypeError) {
-          blockedProxies.add(proxyPrefixUsed);
-        }
-
-        const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 429 || data.response.code >= 500);
-        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry) {
-          manifestRetryTried = true;
-          const sep = url.includes("?") ? "&" : "?";
-          const retryUrl = `${url}${sep}_t=${Date.now()}`;
-          try { hls.destroy(); } catch (_) {}
-          hls = null;
-          setStatus(`Манифест «${chName}»${code} — повтор...`, "info", 3500);
-          startHlsStream(token, retryUrl, chName, originalUrl, proxyPrefixUsed);
-          return;
-        }
-
-        const proxies = getProxyList(false);
-        if (originalUrl && !isAlreadyProxied(url) && proxyRetryIndex < proxies.length) {
-          const prefix = proxies[proxyRetryIndex++];
-          const proxiedUrl = applyProxyPrefix(prefix, originalUrl);
-          try { hls.destroy(); } catch (_) {}
-          hls = null;
-          setStatus(`Сеть/CORS: пробуем прокси #${proxyRetryIndex} для «${chName}»...`, "info", 3500);
-          startHlsStream(token, proxiedUrl, chName, originalUrl, prefix);
-          return;
-        }
-
-        if (mobile && tryNextMobileFallback(token, chName, originalUrl)) {
-          setStatus(`Пробуем запасной маршрут для «${chName}»...`, "info", 4000);
-          return;
-        }
-
-        const reason = isInstantProxyTypeError
-          ? `прокси заблокирован/недоступен в мобильной сети (${elapsedMs} мс)`
-          : `${details}${code}`;
-        setStatus(`Ошибка «${chName}»: ${reason}.`, "error", 8500);
-        try { hls.destroy(); } catch (_) {}
-        hls = null;
-      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
         mediaRecoverTried = true;
         try { hls.recoverMediaError(); } catch (_) {}
-      } else {
-        setStatus(`Поток «${chName}» недоступен (${details}${code}).`, "error", 6000);
-        try { hls.destroy(); } catch (_) {}
-        hls = null;
+        return;
       }
+
+      const elapsedMs = Date.now() - streamStartedAt;
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && runFastFallback(token, chName, originalUrl, proxyUsed)) {
+        setStatus(`Переключаем «${chName}» на прямой маршрут...`, "info", 3000);
+        return;
+      }
+
+      const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
+      setStatus(`Ошибка «${chName}»: ${data.details || "error"}${code} (${elapsedMs} мс).`, "error", 6000);
+      try { hls.destroy(); } catch (_) {}
+      hls = null;
     });
 
     return true;
   }
 
-  async function probeProxyReachability(prefix, targetUrl) {
-    if (!prefix || typeof fetch !== "function") return true;
-    const probeUrl = applyProxyPrefix(prefix, targetUrl);
-    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
-    try {
-      const resp = await fetch(probeUrl, {
-        method: "GET",
-        mode: "cors",
-        cache: "no-store",
-        signal: ctrl ? ctrl.signal : undefined
-      });
-      return resp.ok || resp.status === 206 || resp.status === 403 || resp.status === 404;
-    } catch (_) {
-      return false;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  async function playChannelAt(index) {
+  function playChannelAt(index) {
     if (!playQueue.length || !videoEl) return;
     const len = playQueue.length;
     playIndex = ((index % len) + len) % len;
     const ch = playQueue[playIndex];
     const token = ++activeStreamToken;
     returnChannelKey = favKey(ch);
-    hlsFallbackTried = false;
+    fallbackTried = false;
     mediaRecoverTried = false;
-    manifestRetryTried = false;
-    proxyRetryIndex = 0;
-    blockedProxies.clear();
     showOsd(ch, playIndex, len);
     destroyPlayer();
 
@@ -770,49 +685,26 @@
       return;
     }
 
-    const proxies = getProxyList(false);
-    const needsProxy = /^http:\/\//i.test(url) && isHttpsPage() && !isAlreadyProxied(url) && proxies.length > 0;
-    let activePrefix = needsProxy ? proxies[proxyRetryIndex++] : "";
+    const prefix = getProxyPrefix();
+    const needsProxy = /^http:\/\//i.test(url) && isHttpsPage() && !isAlreadyProxied(url) && Boolean(prefix);
+    const activeProxy = needsProxy ? prefix : "";
+    const startUrl = activeProxy ? applyProxyPrefix(activeProxy, url) : url;
 
-    if (needsProxy && isMobileDevice() && activePrefix) {
-      const reachable = await probeProxyReachability(activePrefix, url);
-      if (token !== activeStreamToken) return;
-      if (!reachable) {
-        blockedProxies.add(activePrefix);
-        const nextPrefix = proxies.find((p) => !blockedProxies.has(p));
-        if (nextPrefix) {
-          activePrefix = nextPrefix;
-        } else {
-          setStatus(`Мобильная сеть: прокси недоступен, пробуем прямой HTTPS для «${ch.name || "Канал"}»...`, "info", 4500);
-          const httpsDirect = url.replace(/^http:\/\//i, "https://");
-          if (isHlsUrl(httpsDirect) && startHlsStream(token, httpsDirect, ch.name || "Канал", httpsDirect, "")) return;
-        }
-      }
-    }
-
-    const startUrl = activePrefix ? applyProxyPrefix(activePrefix, url) : url;
-
-    if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url, activePrefix)) return;
+    if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url, activeProxy)) return;
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
-      tryNativeHlsFallback(token, startUrl, ch.name || "Канал");
+      startNativeHls(token, startUrl, ch.name || "Канал");
       return;
     }
 
-    const source = document.createElement("source");
-    source.src = startUrl;
-    if (/\.mp4($|\?)/i.test(url)) source.type = "video/mp4";
-    else if (/\.webm($|\?)/i.test(url)) source.type = "video/webm";
-    else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
-    videoEl.appendChild(source);
     videoEl.src = startUrl;
-    armMobileStallWatchdog(token, ch.name || "Канал", startUrl, url);
+    armFastStallWatchdog(token, ch.name || "Канал", url, activeProxy);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
-      tryPlayPlayPromise();
+      playWhenReady();
     }, { once: true });
-    tryPlayPlayPromise();
+    playWhenReady();
   }
 
   function openPlayer(queue, index) {
@@ -862,30 +754,18 @@
   if (videoEl) {
     videoEl.addEventListener("playing", clearMobileStallTimer);
     videoEl.addEventListener("canplay", clearMobileStallTimer);
-
     videoEl.addEventListener("error", () => {
-      if (!isPlayerOpen || !playQueue.length) return;
+      if (!isPlayerOpen || !playQueue.length || hls) return;
       clearMobileStallTimer();
       const ch = playQueue[playIndex] || {};
       const url = (ch.url || "").trim();
-      const err = videoEl.error;
-      const code = err ? err.code : 0;
-
-      if (code === 4 && !hls && !hlsFallbackTried && url && window.Hls && window.Hls.isSupported()) {
-        hlsFallbackTried = true;
-        const proxies = getProxyList(false);
-        const activePrefix = (/^http:\/\//i.test(url) && isHttpsPage() && !isAlreadyProxied(url) && proxies.length)
-          ? proxies[0]
-          : "";
-        const fallbackUrl = activePrefix ? applyProxyPrefix(activePrefix, url) : url;
-        if (startHlsStream(activeStreamToken, fallbackUrl, ch.name || "Канал", url, activePrefix)) return;
-      }
-
+      if (url && !fallbackTried && runFastFallback(activeStreamToken, ch.name || "Канал", url, "")) return;
+      const code = videoEl.error ? videoEl.error.code : 0;
       let msg = "Ошибка воспроизведения потока.";
-      if (code === 4) msg = "Видео в поддерживаемом формате или MIME-типе не найдено (поток недоступен, блокируется CORS или требует HLS).";
+      if (code === 4) msg = "Видео в поддерживаемом формате не найдено (CORS или недоступный поток).";
       else if (code === 2) msg = "Сетевая ошибка при загрузке потока.";
       else if (code === 3) msg = "Ошибка декодирования видеопотока.";
-      setStatus(msg, "error", 6000);
+      setStatus(msg, "error", 5000);
     });
   }
 
@@ -957,20 +837,9 @@
         try {
           resp = await fetch(url);
         } catch (netErr) {
-          const proxies = getProxyList(false);
-          if (!proxies.length) throw netErr;
-          let lastErr = netErr;
-          for (const prefix of proxies) {
-            try {
-              resp = await fetch(applyProxyPrefix(prefix, url));
-              lastErr = null;
-              break;
-            } catch (pErr) {
-              lastErr = pErr;
-              if (pErr instanceof TypeError) blockedProxies.add(prefix);
-            }
-          }
-          if (lastErr) throw lastErr;
+          const prefix = getProxyPrefix();
+          if (!prefix) throw netErr;
+          resp = await fetch(applyProxyPrefix(prefix, url));
         }
         const text = await resp.text();
         registerAndActivatePlaylist(url, "url", parseM3U(text, "Без папки", url), url);
