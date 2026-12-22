@@ -13,6 +13,7 @@
   let channelSearchQuery = "";
   let hls = null;
   let hlsFallbackTried = false;
+  let hlsProxyTried = false;
   let mediaRecoverTried = false;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
@@ -670,7 +671,7 @@
     return true;
   }
 
-  function startHlsStream(token, url, chName) {
+  function startHlsStream(token, url, chName, rawUrl) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
@@ -716,6 +717,18 @@
         return;
       }
 
+      const fallbackSource = rawUrl || url;
+      const proxyPrefix = getProxyPrefix();
+      if (!hlsProxyTried && proxyPrefix && !isAlreadyProxied(fallbackSource)) {
+        hlsProxyTried = true;
+        const proxiedUrl = applyProxyPrefix(proxyPrefix, fallbackSource);
+        pushPersistentLog(`HLS proxy retry -> ${proxiedUrl}`, "info");
+        try { hls.destroy(); } catch (_) {}
+        hls = null;
+        startHlsStream(token, proxiedUrl, chName, fallbackSource);
+        return;
+      }
+
       setStatus(`Фатальная ошибка «${chName}»: ${detail}`, "error", 60000);
       try { hls.destroy(); } catch (_) {}
       hls = null;
@@ -732,6 +745,7 @@
     const token = ++activeStreamToken;
     returnChannelKey = favKey(ch);
     hlsFallbackTried = false;
+    hlsProxyTried = false;
     mediaRecoverTried = false;
     showOsd(ch, playIndex, len);
     destroyPlayer();
@@ -751,7 +765,7 @@
       return;
     }
 
-    if (isHlsUrl(url) && startHlsStream(token, targetUrl, ch.name || "Канал")) return;
+    if (isHlsUrl(url) && startHlsStream(token, targetUrl, ch.name || "Канал", url)) return;
 
     if (canNative) {
       startNativeHls(token, targetUrl);
@@ -835,7 +849,7 @@
 
       if (!hlsFallbackTried && isHlsUrl(url) && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
-        startHlsStream(activeStreamToken, targetUrl, ch.name || "Канал");
+        startHlsStream(activeStreamToken, targetUrl, ch.name || "Канал", url);
         return;
       }
 
