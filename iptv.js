@@ -14,6 +14,7 @@
   let channelSearchQuery = "";
   let hls = null;
   let fallbackTried = false;
+  let nativeTried = false;
   let mediaRecoverTried = false;
   let mobileStallTimer = null;
   let activeStreamToken = 0;
@@ -642,7 +643,8 @@
   }
 
   function startNativeHls(token, url, chName) {
-    if (!videoEl || !url) return false;
+    if (!videoEl || !url || nativeTried) return false;
+    nativeTried = true;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     pushPersistentLog(`Native HLS -> ${url}`, "info");
     videoEl.src = url;
@@ -734,7 +736,19 @@
         return;
       }
 
-      setStatus(`Фатальная ошибка «${chName}»: ${detail}`, "error", 60000);
+      const httpsUrl = originalUrl.replace(/^http:\/\//i, "https://");
+      if (!nativeTried && videoEl && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+        try { hls.destroy(); } catch (_) {}
+        hls = null;
+        startNativeHls(token, isHttpsPage() ? httpsUrl : originalUrl, chName);
+        return;
+      }
+
+      setStatus(
+        `Фатальная ошибка «${chName}»: ${detail}. В мобильной сети блокируется workers.dev и недоступен прямой HTTPS потока — нужен другой HTTPS-прокси или ретранслятор.`,
+        "error",
+        60000
+      );
       try { hls.destroy(); } catch (_) {}
       hls = null;
     });
@@ -750,6 +764,7 @@
     const token = ++activeStreamToken;
     returnChannelKey = favKey(ch);
     fallbackTried = false;
+    nativeTried = false;
     mediaRecoverTried = false;
     showOsd(ch, playIndex, len);
     destroyPlayer();
@@ -836,8 +851,6 @@
     videoEl.addEventListener("error", () => {
       if (!isPlayerOpen || !playQueue.length || hls) return;
       clearMobileStallTimer();
-      const ch = playQueue[playIndex] || {};
-      const url = (ch.url || "").trim();
       const code = videoEl.error ? videoEl.error.code : 0;
       let msg = `VIDEO error code=${code}.`;
       if (code === 4) msg = "Видео в поддерживаемом формате не найдено (CORS или недоступный поток).";
