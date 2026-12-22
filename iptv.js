@@ -146,15 +146,28 @@
     }
 
     if (btnList) {
-      btnList.classList.add("iptv-icon-btn");
+      btnList.classList.add("view-mode-btn");
       btnList.setAttribute("aria-label", "Список");
       btnList.title = "Список";
+      btnList.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        '<rect x="3" y="4.5" width="14" height="2.2" rx="1.1"></rect>' +
+        '<rect x="3" y="8.9" width="14" height="2.2" rx="1.1"></rect>' +
+        '<rect x="3" y="13.3" width="14" height="2.2" rx="1.1"></rect>' +
+        "</svg>";
       btnList.classList.toggle("active", viewMode === "list");
     }
     if (btnGrid) {
-      btnGrid.classList.add("iptv-icon-btn");
+      btnGrid.classList.add("view-mode-btn");
       btnGrid.setAttribute("aria-label", "Плитка");
       btnGrid.title = "Плитка";
+      btnGrid.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        '<rect x="3.5" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="11.3" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="3.5" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
+        "</svg>";
       btnGrid.classList.toggle("active", viewMode === "grid");
     }
   }
@@ -698,7 +711,7 @@
         }
 
         const reason = isInstantProxyTypeError
-          ? `прокси заблокирован/недоступен в сети (${elapsedMs} мс)`
+          ? `прокси заблокирован/недоступен в мобильной сети (${elapsedMs} мс)`
           : `${details}${code}`;
         setStatus(`Ошибка «${chName}»: ${reason}.`, "error", 8500);
         try { hls.destroy(); } catch (_) {}
@@ -716,7 +729,27 @@
     return true;
   }
 
-  function playChannelAt(index) {
+  async function probeProxyReachability(prefix, targetUrl) {
+    if (!prefix || typeof fetch !== "function") return true;
+    const probeUrl = applyProxyPrefix(prefix, targetUrl);
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
+    try {
+      const resp = await fetch(probeUrl, {
+        method: "GET",
+        mode: "cors",
+        cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      return resp.ok || resp.status === 206 || resp.status === 403 || resp.status === 404;
+    } catch (_) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function playChannelAt(index) {
     if (!playQueue.length || !videoEl) return;
     const len = playQueue.length;
     playIndex = ((index % len) + len) % len;
@@ -739,7 +772,24 @@
 
     const proxies = getProxyList(false);
     const needsProxy = /^http:\/\//i.test(url) && isHttpsPage() && !isAlreadyProxied(url) && proxies.length > 0;
-    const activePrefix = needsProxy ? proxies[proxyRetryIndex++] : "";
+    let activePrefix = needsProxy ? proxies[proxyRetryIndex++] : "";
+
+    if (needsProxy && isMobileDevice() && activePrefix) {
+      const reachable = await probeProxyReachability(activePrefix, url);
+      if (token !== activeStreamToken) return;
+      if (!reachable) {
+        blockedProxies.add(activePrefix);
+        const nextPrefix = proxies.find((p) => !blockedProxies.has(p));
+        if (nextPrefix) {
+          activePrefix = nextPrefix;
+        } else {
+          setStatus(`Мобильная сеть: прокси недоступен, пробуем прямой HTTPS для «${ch.name || "Канал"}»...`, "info", 4500);
+          const httpsDirect = url.replace(/^http:\/\//i, "https://");
+          if (isHlsUrl(httpsDirect) && startHlsStream(token, httpsDirect, ch.name || "Канал", httpsDirect, "")) return;
+        }
+      }
+    }
+
     const startUrl = activePrefix ? applyProxyPrefix(activePrefix, url) : url;
 
     if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url, activePrefix)) return;
