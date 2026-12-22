@@ -537,32 +537,6 @@
     videoEl.load();
   }
 
-  function applyDefaultVolume() {
-    if (!videoEl || isMobileDevice()) return;
-    videoEl.muted = false;
-    videoEl.volume = 0.5;
-  }
-
-  function requestStageFullscreenNow() {
-    if (isMobileDevice()) return;
-    const currentFs = document.fullscreenElement || document.webkitFullscreenElement;
-    const targets = [playerStage, videoEl].filter(Boolean);
-    for (const target of targets) {
-      if (currentFs === target) return;
-      try {
-        if (target.requestFullscreen) {
-          const p = target.requestFullscreen();
-          if (p && typeof p.catch === "function") p.catch(() => {});
-          return;
-        }
-        if (target.webkitRequestFullscreen) {
-          target.webkitRequestFullscreen();
-          return;
-        }
-      } catch (_) {}
-    }
-  }
-
   function isHlsUrl(url) {
     return /\.m3u8($|\?)/i.test(url) || /\/hls\//i.test(url) || /format=m3u8/i.test(url) || /type=m3u8/i.test(url) || /m3u8/i.test(url);
   }
@@ -616,7 +590,6 @@
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
-      applyDefaultVolume();
       tryPlayPlayPromise();
     }, { once: true });
     tryPlayPlayPromise();
@@ -689,7 +662,6 @@
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
-      applyDefaultVolume();
       tryPlayPlayPromise();
     });
 
@@ -763,7 +735,6 @@
     proxyRetryIndex = 0;
     showOsd(ch, playIndex, len);
     destroyPlayer();
-    applyDefaultVolume();
 
     const url = (ch.url || "").trim();
     if (!url || !/^https?:\/\//i.test(url)) {
@@ -794,7 +765,6 @@
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
-      applyDefaultVolume();
       tryPlayPlayPromise();
     }, { once: true });
     tryPlayPlayPromise();
@@ -808,9 +778,6 @@
     persistFolderState();
     try { history.pushState({ maxtvPlayer: true }, "", location.href); historyPushed = true; } catch (_) { historyPushed = false; }
     playerStage.classList.add("open");
-    if (!isMobileDevice()) {
-      requestStageFullscreenNow();
-    }
     playChannelAt(index);
   }
 
@@ -897,12 +864,6 @@
   }
 
   window.addEventListener("popstate", () => { if (isPlayerOpen) closePlayer(true); });
-  const handleFullscreenExit = () => {
-    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    if (!fsEl && isPlayerOpen && !isMobileDevice()) closePlayer(false);
-  };
-  document.addEventListener("fullscreenchange", handleFullscreenExit);
-  document.addEventListener("webkitfullscreenchange", handleFullscreenExit);
   document.addEventListener("keydown", (e) => {
     if (!isPlayerOpen) return;
     if (e.key === "ArrowRight" || e.key === "ChannelUp" || e.keyCode === 39 || e.keyCode === 427) { e.preventDefault(); stepChannel(1); return; }
