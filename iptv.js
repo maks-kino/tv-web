@@ -148,25 +148,12 @@
       btnList.classList.add("iptv-icon-btn");
       btnList.setAttribute("aria-label", "Список");
       btnList.title = "Список";
-      btnList.innerHTML =
-        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
-        '<rect x="3" y="4.5" width="14" height="2.2" rx="1.1"></rect>' +
-        '<rect x="3" y="8.9" width="14" height="2.2" rx="1.1"></rect>' +
-        '<rect x="3" y="13.3" width="14" height="2.2" rx="1.1"></rect>' +
-        "</svg>";
       btnList.classList.toggle("active", viewMode === "list");
     }
     if (btnGrid) {
       btnGrid.classList.add("iptv-icon-btn");
       btnGrid.setAttribute("aria-label", "Плитка");
       btnGrid.title = "Плитка";
-      btnGrid.innerHTML =
-        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
-        '<rect x="3.5" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
-        '<rect x="11.3" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
-        '<rect x="3.5" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
-        '<rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
-        "</svg>";
       btnGrid.classList.toggle("active", viewMode === "grid");
     }
   }
@@ -671,7 +658,7 @@
       const details = data.details || "error";
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
       const elapsedMs = Date.now() - streamStartedAt;
-      const isInstantProxyTypeError = Boolean(proxyPrefixUsed) && elapsedMs <= 2500 && (!data.response || data.response.code === 0);
+      const isInstantProxyTypeError = Boolean(proxyPrefixUsed) && elapsedMs <= 2000 && (!data.response || data.response.code === 0);
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
         if (isInstantProxyTypeError) {
@@ -733,6 +720,7 @@
     mediaRecoverTried = false;
     manifestRetryTried = false;
     proxyRetryIndex = 0;
+    blockedProxies.clear();
     showOsd(ch, playIndex, len);
     destroyPlayer();
 
