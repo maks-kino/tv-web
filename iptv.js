@@ -2,7 +2,6 @@
   const STORAGE_ACCOUNT = "maxtv_account_v1";
   const STORAGE_CUSTOM_PROXY = "maxtv_hls_proxy_v1";
   const DEFAULT_WORKER_PROXY = "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
-  const MOBILE_TEST_STREAM_URL = "http://ottlinks.club/high/2neuk5sz8p/53.m3u8";
 
   let account = localStorage.getItem(STORAGE_ACCOUNT) || "Гость";
   let channels = [];
@@ -17,6 +16,7 @@
   let mediaRecoverTried = false;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
+  let waitHeartbeatTimer = null;
   let errorSeq = 0;
   const blockedProxies = new Set();
 
@@ -91,6 +91,29 @@
     const pageStack = ensureErrorStack();
     pageStack.innerHTML = "";
     pageStack.style.display = "none";
+  }
+
+  function clearWaitHeartbeat() {
+    if (waitHeartbeatTimer) {
+      clearInterval(waitHeartbeatTimer);
+      waitHeartbeatTimer = null;
+    }
+  }
+
+  function armWaitHeartbeat(token) {
+    clearWaitHeartbeat();
+    waitHeartbeatTimer = setInterval(() => {
+      if (token !== activeStreamToken || !isPlayerOpen || !videoEl) {
+        clearWaitHeartbeat();
+        return;
+      }
+      if (!videoEl.paused && videoEl.readyState >= 3) {
+        clearWaitHeartbeat();
+        return;
+      }
+      const sec = Math.round((Date.now() - streamStartedAt) / 1000);
+      pushPersistentLog(`Буферизация ${sec} с (readyState=${videoEl.readyState})`, "info");
+    }, 5000);
   }
 
   function setStatus(msg, kind, timeoutMs) {
@@ -571,6 +594,7 @@
   }
 
   function destroyPlayer() {
+    clearWaitHeartbeat();
     if (hls) {
       try { hls.destroy(); } catch (_) {}
       hls = null;
@@ -620,7 +644,9 @@
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     streamStartedAt = Date.now();
     pushPersistentLog(`Native HLS -> ${url}`, "info");
+    videoEl.preload = "auto";
     videoEl.src = url;
+    armWaitHeartbeat(token);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       playWhenReady();
@@ -651,6 +677,7 @@
 
     hls.loadSource(url);
     hls.attachMedia(videoEl);
+    armWaitHeartbeat(token);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
@@ -666,6 +693,7 @@
       pushPersistentLog(`HLS ${data.type || "ERR"}: ${detail}`, data.fatal ? "error" : "info");
 
       if (!data.fatal) return;
+      clearWaitHeartbeat();
 
       if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
         mediaRecoverTried = true;
@@ -715,7 +743,10 @@
       return;
     }
 
+    videoEl.preload = "auto";
     videoEl.src = targetUrl;
+    streamStartedAt = Date.now();
+    armWaitHeartbeat(token);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       playWhenReady();
@@ -770,10 +801,12 @@
 
   if (videoEl) {
     videoEl.addEventListener("playing", () => {
+      clearWaitHeartbeat();
       pushPersistentLog(`VIDEO playing (${Date.now() - streamStartedAt} мс)`, "ok");
     });
     videoEl.addEventListener("error", () => {
       if (!isPlayerOpen || !playQueue.length || hls) return;
+      clearWaitHeartbeat();
       const ch = playQueue[playIndex] || {};
       const url = (ch.url || "").trim();
       const httpsUrl = url.replace(/^http:\/\//i, "https://");
@@ -873,13 +906,6 @@
       } catch (err) {
         setStatus("Ошибка загрузки M3U (возможно CORS): " + (err && err.message ? err.message : err), "error", 60000);
       }
-    });
-  }
-
-  const tabTestBtn = document.getElementById("tab-test");
-  if (tabTestBtn) {
-    tabTestBtn.addEventListener("click", () => {
-      openPlayer([{ name: "Тест 53", group: "Тест", url: MOBILE_TEST_STREAM_URL }], 0);
     });
   }
 
