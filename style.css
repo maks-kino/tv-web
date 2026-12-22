@@ -354,6 +354,8 @@ select {
 /* Баннер статуса */
 .status-banner {
   display: none;
+  position: relative;
+  z-index: 520;
   margin-bottom: 16px;
   padding: 12px 18px;
   border-radius: var(--radius-panel);
@@ -1597,6 +1599,32 @@ button.primary:active {
 }
 
 @media (max-width: 680px) {
+  #playerCloseBtn {
+    display: none !important;
+  }
+
+  #playerStage.open {
+    display: flex;
+    position: fixed;
+    inset: auto 12px auto 12px;
+    top: 18vh;
+    width: auto;
+    height: 240px;
+    max-height: 42dvh;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--border-hover);
+    box-shadow: var(--shadow-card);
+  }
+
+  #videoEl {
+    width: 100%;
+    height: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    background: #000;
+  }
+
   #view-cards-btn {
     display: none;
   }
