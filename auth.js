@@ -42,6 +42,29 @@
       .replace(/"/g, "&quot;");
   }
 
+  function normalizeLoginKey(login) {
+    var raw = String(login || "").trim().toLowerCase();
+    if (!raw || raw === "гость") return "";
+    var bytes = new TextEncoder().encode(raw);
+    var hex = "";
+    for (var i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, "0");
+    }
+    return "acc_" + hex.slice(0, 64);
+  }
+
+  function toAuthEmail(login) {
+    var trimmed = String(login || "").trim().toLowerCase();
+    if (trimmed.indexOf("@") > 0) return trimmed;
+    return normalizeLoginKey(trimmed) + "@maxtv.local";
+  }
+
+  function toAuthPassword(pass) {
+    var p = String(pass || "");
+    if (p.length >= 6) return p;
+    return (p + "maxtv_").slice(0, 6).padEnd(6, "_");
+  }
+
   function readLocalUsers() {
     try {
       var raw = JSON.parse(localStorage.getItem(STORAGE_LOCAL_USERS) || "{}");
@@ -76,6 +99,13 @@
       return String(currentUser.uid).trim();
     }
     return "Гость";
+  }
+
+  function getCloudDocId() {
+    var accKey = normalizeLoginKey(getAccountLabel());
+    if (accKey) return accKey;
+    if (currentUser && hasText(currentUser.uid)) return String(currentUser.uid);
+    return "";
   }
 
   function updateAuthUi() {
@@ -139,6 +169,25 @@
     showModalError("");
   }
 
+  function syncFirebaseAuth(login, pass, isRegister) {
+    if (!fbAuth) return Promise.resolve(null);
+    var email = toAuthEmail(login);
+    var secret = toAuthPassword(pass);
+
+    if (isRegister) {
+      return fbAuth.createUserWithEmailAndPassword(email, secret).catch(function (err) {
+        if (err && err.code === "auth/email-already-in-use") {
+          return fbAuth.signInWithEmailAndPassword(email, secret);
+        }
+        return null;
+      });
+    }
+
+    return fbAuth.signInWithEmailAndPassword(email, secret).catch(function () {
+      return null;
+    });
+  }
+
   function finishLocalAuth(login, isRegister) {
     localLogin = login;
     try {
@@ -148,8 +197,9 @@
     closeAuthModal();
     updateAuthUi();
 
+    var sessionUser = currentUser || { uid: "local:" + login, email: login };
     if (window.TVApp && typeof window.TVApp.onFirebaseAuthStateChanged === "function") {
-      window.TVApp.onFirebaseAuthStateChanged(currentUser || { uid: "local:" + login, email: login });
+      window.TVApp.onFirebaseAuthStateChanged(sessionUser);
     }
     notifyListeners();
 
@@ -176,24 +226,22 @@
 
     var users = readLocalUsers();
     var key = login.toLowerCase();
+    var isRegister = modalMode === "register";
 
-    if (modalMode === "register") {
-      users[key] = { login: login, pass: pass };
-      writeLocalUsers(users);
-      finishLocalAuth(login, true);
-      return;
+    if (!isRegister) {
+      var existing = users[key];
+      if (existing && existing.pass !== pass) {
+        showModalError("Неверный пароль для этого логина.");
+        return;
+      }
     }
 
-    var existing = users[key];
-    if (existing && existing.pass !== pass) {
-      showModalError("Неверный пароль для этого логина.");
-      return;
-    }
-    if (!existing) {
-      users[key] = { login: login, pass: pass };
-      writeLocalUsers(users);
-    }
-    finishLocalAuth(login, false);
+    users[key] = { login: login, pass: pass };
+    writeLocalUsers(users);
+
+    syncFirebaseAuth(login, pass, isRegister).finally(function () {
+      finishLocalAuth(login, isRegister);
+    });
   }
 
   function handleLogout() {
@@ -220,11 +268,12 @@
   }
 
   function saveCloudProfile(snapshot) {
-    if (!currentUser || !hasText(currentUser.uid) || !fbDb) {
+    var docId = getCloudDocId();
+    if (!docId || !fbDb) {
       return Promise.resolve(false);
     }
     var payload = {
-      email: currentUser.email || "",
+      email: (currentUser && currentUser.email) || "",
       login: getAccountLabel(),
       collections: Array.isArray(snapshot.collections) ? snapshot.collections : [],
       viewMode: snapshot.viewMode === "cards" ? "cards" : "list",
@@ -237,21 +286,25 @@
     if (Array.isArray(snapshot.favorites)) {
       payload.favorites = snapshot.favorites;
     }
+    if (Array.isArray(snapshot.playlists)) {
+      payload.playlists = snapshot.playlists;
+    }
     return fbDb
       .collection("users")
-      .doc(currentUser.uid)
+      .doc(docId)
       .set(payload, { merge: true })
       .then(function () { return true; })
       .catch(function () { return false; });
   }
 
   function loadCloudProfile() {
-    if (!currentUser || !hasText(currentUser.uid) || !fbDb) {
+    var docId = getCloudDocId();
+    if (!docId || !fbDb) {
       return Promise.resolve(null);
     }
     return fbDb
       .collection("users")
-      .doc(currentUser.uid)
+      .doc(docId)
       .get()
       .then(function (doc) {
         if (!doc || !doc.exists) return null;
@@ -261,7 +314,8 @@
           viewMode: d.viewMode === "cards" ? "cards" : "list",
           lastCollectionId: hasText(d.lastCollectionId) ? String(d.lastCollectionId) : "",
           lastState: d.lastState && typeof d.lastState === "object" ? d.lastState : null,
-          favorites: Array.isArray(d.favorites) ? d.favorites : null
+          favorites: Array.isArray(d.favorites) ? d.favorites : null,
+          playlists: Array.isArray(d.playlists) ? d.playlists : null
         };
       })
       .catch(function () { return null; });
@@ -278,12 +332,9 @@
 
         fbAuth.onAuthStateChanged(function (user) {
           currentUser = user || null;
-          if (currentUser && !hasText(localLogin)) {
-            localLogin = hasText(currentUser.email) ? String(currentUser.email).trim() : String(currentUser.uid);
-          }
           updateAuthUi();
           if (window.TVApp && typeof window.TVApp.onFirebaseAuthStateChanged === "function") {
-            window.TVApp.onFirebaseAuthStateChanged(currentUser);
+            window.TVApp.onFirebaseAuthStateChanged(currentUser || (hasText(localLogin) ? { uid: "local:" + localLogin, email: localLogin } : null));
           }
           notifyListeners();
         });
