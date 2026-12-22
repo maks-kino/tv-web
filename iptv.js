@@ -1,5 +1,6 @@
 (function () {
   const STORAGE_ACCOUNT = "maxtv_account_v1";
+  const STORAGE_CUSTOM_PROXY = "maxtv_hls_proxy_v1";
   const DEFAULT_WORKER_PROXY = "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
   const MOBILE_TEST_STREAM_URL = "http://ottlinks.club/high/2neuk5sz8p/53.m3u8";
 
@@ -87,7 +88,7 @@
   }
 
   function isAlreadyProxied(url) {
-    return /workers\.dev\/\?url=/i.test(url || "");
+    return /workers\.dev\/\?url=/i.test(url || "") || /[?&]url=/i.test(url || "");
   }
 
   function ensureChannelHeaderControls() {
@@ -148,25 +149,12 @@
       btnList.classList.add("iptv-icon-btn");
       btnList.setAttribute("aria-label", "Список");
       btnList.title = "Список";
-      btnList.innerHTML =
-        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
-        '<rect x="3" y="4.5" width="14" height="2.2" rx="1.1"></rect>' +
-        '<rect x="3" y="8.9" width="14" height="2.2" rx="1.1"></rect>' +
-        '<rect x="3" y="13.3" width="14" height="2.2" rx="1.1"></rect>' +
-        "</svg>";
       btnList.classList.toggle("active", viewMode === "list");
     }
     if (btnGrid) {
       btnGrid.classList.add("iptv-icon-btn");
       btnGrid.setAttribute("aria-label", "Плитка");
       btnGrid.title = "Плитка";
-      btnGrid.innerHTML =
-        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
-        '<rect x="3.5" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
-        '<rect x="11.3" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
-        '<rect x="3.5" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
-        '<rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
-        "</svg>";
       btnGrid.classList.toggle("active", viewMode === "grid");
     }
   }
@@ -174,6 +162,13 @@
   window.MaxTV = window.MaxTV || {};
   window.MaxTV.getAccount = currentAccountName;
   window.MaxTV.userKey = userKey;
+  window.MaxTV.setHlsProxy = function (prefix) {
+    try {
+      if (prefix) localStorage.setItem(STORAGE_CUSTOM_PROXY, String(prefix).trim());
+      else localStorage.removeItem(STORAGE_CUSTOM_PROXY);
+      blockedProxies.clear();
+    } catch (_) {}
+  };
 
   function resolveSavedFolder(preferredFolder) {
     if (preferredFolder === "__FAV__" && favorites.length > 0) return "__FAV__";
@@ -544,6 +539,10 @@
   function getProxyList(includeBlocked) {
     const list = [];
     const cfgObj = window.TV_CONFIG || {};
+    try {
+      const saved = String(localStorage.getItem(STORAGE_CUSTOM_PROXY) || "").trim();
+      if (saved) list.push(saved);
+    } catch (_) {}
     if (Array.isArray(window.MAXTV_HLS_PROXIES)) {
       for (const p of window.MAXTV_HLS_PROXIES) if (p) list.push(String(p).trim());
     }
@@ -621,7 +620,7 @@
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       if (!tryNextMobileFallback(token, chName, originalUrl)) {
-        setStatus(`Поток «${chName}» не отвечает через прокси (источник недоступен или блокирует запрос).`, "error", 7000);
+        setStatus(`Мобильная сеть: прокси не ответил за 5.5 с (${activeUrl}).`, "error", 8000);
       }
     }, 5500);
   }
@@ -698,7 +697,10 @@
           return;
         }
 
-        setStatus(`Ошибка загрузки потока «${chName}» (${details}${code}).`, "error", 8000);
+        const reason = isInstantProxyTypeError
+          ? `прокси заблокирован/недоступен в сети (${elapsedMs} мс)`
+          : `${details}${code}`;
+        setStatus(`Ошибка «${chName}»: ${reason}.`, "error", 8500);
         try { hls.destroy(); } catch (_) {}
         hls = null;
       } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
