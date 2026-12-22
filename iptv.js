@@ -589,20 +589,45 @@
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  function armMobileStallWatchdog(token, chName, originalUrl) {
+  async function probeManifestOnClient(token, targetUrl, chName) {
+    if (!isMobileDevice() || !targetUrl) return;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 7000) : null;
+    try {
+      const resp = await fetch(targetUrl, {
+        cache: "no-store",
+        signal: controller ? controller.signal : undefined
+      });
+      if (timer) clearTimeout(timer);
+      if (token !== activeStreamToken) return;
+      const body = await resp.text().catch(() => "");
+      const hasM3u = body.includes("#EXTM3U");
+      setStatus(
+        `«${chName}»: fetch HTTP ${resp.status}, #EXTM3U=${hasM3u ? "да" : "нет"} (${body.slice(0, 60).replace(/\s+/g, " ")})`,
+        resp.ok && hasM3u ? "info" : "error",
+        9000
+      );
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (token !== activeStreamToken) return;
+      const errName = err && err.name ? err.name : "FetchError";
+      setStatus(`«${chName}»: fetch с телефона упал (${errName}).`, "error", 9000);
+    }
+  }
+
+  function armMobileStallWatchdog(token, chName, activeUrl) {
     clearMobileStallTimer();
     if (!isMobileDevice() || !videoEl) return;
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
-      const netState = videoEl.networkState;
-      const readyState = videoEl.readyState;
       setStatus(
-        `Канал «${chName}» не открылся на телефоне (readyState=${readyState}, netState=${netState}).`,
+        `Канал «${chName}» не открылся на телефоне (readyState=${videoEl.readyState}, netState=${videoEl.networkState}).`,
         "error",
         8000
       );
-    }, 11000);
+      probeManifestOnClient(token, activeUrl, chName);
+    }, 9000);
   }
 
   function startHlsStream(token, url, chName, originalUrl) {
@@ -618,7 +643,7 @@
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
       manifestLoadingTimeOut: 12000,
-      manifestLoadingMaxRetry: mobile ? 2 : 4,
+      manifestLoadingMaxRetry: mobile ? 1 : 4,
       manifestLoadingRetryDelay: 1200,
       fragLoadingTimeOut: 15000,
       xhrSetup: function (xhr) {
@@ -627,7 +652,7 @@
     });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
-    armMobileStallWatchdog(token, chName, originalUrl);
+    armMobileStallWatchdog(token, chName, url);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
@@ -647,6 +672,8 @@
           manifestRetryTried = true;
           const sep = url.includes("?") ? "&" : "?";
           const retryUrl = `${url}${sep}_t=${Date.now()}`;
+          try { hls.destroy(); } catch (_) {}
+          hls = null;
           setStatus(`Манифест «${chName}» не ответил${code} — повтор...`, "info", 3500);
           startHlsStream(token, retryUrl, chName, originalUrl);
           return;
@@ -654,11 +681,14 @@
         const proxies = getProxyList();
         if (originalUrl && !isAlreadyProxied(url) && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
+          try { hls.destroy(); } catch (_) {}
+          hls = null;
           setStatus(`Сеть/CORS: пробуем прокси #${proxyRetryIndex} для «${chName}»...`, "info", 3500);
           startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
           return;
         }
         setStatus(`Ошибка загрузки потока «${chName}» (${details}${code}).`, "error", 8000);
+        probeManifestOnClient(token, url, chName);
         try { hls.destroy(); } catch (_) {}
         hls = null;
       } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
@@ -703,7 +733,7 @@
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       videoEl.src = startUrl;
-      armMobileStallWatchdog(token, ch.name || "Канал", url);
+      armMobileStallWatchdog(token, ch.name || "Канал", startUrl);
       videoEl.addEventListener("loadedmetadata", () => {
         if (token !== activeStreamToken) return;
         clearMobileStallTimer();
@@ -720,7 +750,7 @@
     else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
     videoEl.appendChild(source);
     videoEl.src = startUrl;
-    armMobileStallWatchdog(token, ch.name || "Канал", url);
+    armMobileStallWatchdog(token, ch.name || "Канал", startUrl);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
