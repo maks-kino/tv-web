@@ -558,7 +558,7 @@
   }
 
   function isHlsUrl(url) {
-    return /\.m3u8($|\?)/i.test(url) || /\/hls\//i.test(url) || /format=m3u8/i.test(url) || /type=m3u8/i.test(url);
+    return /\.m3u8($|\?)/i.test(url) || /\/hls\//i.test(url) || /format=m3u8/i.test(url) || /type=m3u8/i.test(url) || /m3u8/i.test(url);
   }
 
   function getProxyList() {
@@ -608,6 +608,19 @@
     return true;
   }
 
+  function tryNextMobileFallback(token, chName, originalUrl) {
+    if (!originalUrl || hlsFallbackTried) return false;
+    hlsFallbackTried = true;
+    const directUrl = originalUrl;
+    const httpsDirect = originalUrl.replace(/^http:\/\//i, "https://");
+    if (startHlsStream(token, directUrl, chName, directUrl)) return true;
+    if (httpsDirect !== directUrl && startHlsStream(token, httpsDirect, chName, httpsDirect)) return true;
+    if (videoEl && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+      return tryNativeHlsFallback(token, directUrl, chName);
+    }
+    return false;
+  }
+
   async function probeManifestOnClient(token, targetUrl, chName, originalUrl) {
     if (!isMobileDevice() || !targetUrl) return;
     const started = Date.now();
@@ -638,13 +651,7 @@
       if (token !== activeStreamToken) return;
       const errName = err && err.name ? err.name : "FetchError";
       setStatus(`«${chName}»: прокси ${elapsed}мс (${errName}).`, "error", 9000);
-      if (originalUrl && !hlsFallbackTried) {
-        hlsFallbackTried = true;
-        const httpsDirect = originalUrl.replace(/^http:\/\//i, "https://");
-        if (!startHlsStream(token, httpsDirect, chName, httpsDirect)) {
-          tryNativeHlsFallback(token, httpsDirect, chName);
-        }
-      }
+      tryNextMobileFallback(token, chName, originalUrl);
     }
   }
 
@@ -654,13 +661,10 @@
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
-      setStatus(
-        `Канал «${chName}» не дал кадры (readyState=${videoEl.readyState}, netState=${videoEl.networkState}) — проверяем прокси...`,
-        "info",
-        8000
-      );
-      probeManifestOnClient(token, activeUrl, chName, originalUrl);
-    }, 12000);
+      if (!tryNextMobileFallback(token, chName, originalUrl)) {
+        probeManifestOnClient(token, activeUrl, chName, originalUrl);
+      }
+    }, 9000);
   }
 
   function startHlsStream(token, url, chName, originalUrl) {
@@ -675,9 +679,9 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 18000 : 12000,
+      manifestLoadingTimeOut: mobile ? 15000 : 12000,
       manifestLoadingMaxRetry: mobile ? 1 : 4,
-      manifestLoadingRetryDelay: 1200,
+      manifestLoadingRetryDelay: 1000,
       fragLoadingTimeOut: mobile ? 20000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
@@ -721,13 +725,8 @@
           startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
           return;
         }
-        if (mobile && !hlsFallbackTried && originalUrl) {
-          hlsFallbackTried = true;
-          const httpsDirect = originalUrl.replace(/^http:\/\//i, "https://");
-          if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
-            tryNativeHlsFallback(token, httpsDirect, chName);
-            return;
-          }
+        if (mobile && tryNextMobileFallback(token, chName, originalUrl)) {
+          return;
         }
         setStatus(`Ошибка загрузки потока «${chName}» (${details}${code}).`, "error", 8000);
         probeManifestOnClient(token, url, chName, originalUrl);
