@@ -593,7 +593,7 @@
     if (!isMobileDevice() || !targetUrl) return;
     const started = Date.now();
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 7000) : null;
     try {
       const resp = await fetch(targetUrl, {
         cache: "no-store",
@@ -604,8 +604,9 @@
       if (token !== activeStreamToken) return;
       const body = await resp.text().catch(() => "");
       const hasM3u = body.includes("#EXTM3U");
+      const cfRay = resp.headers.get("cf-ray") || "-";
       setStatus(
-        `«${chName}»: fetch ${elapsed}мс HTTP ${resp.status}, #EXTM3U=${hasM3u ? "да" : "нет"}`,
+        `«${chName}»: fetch ${elapsed}мс HTTP ${resp.status} ray=${cfRay} #EXTM3U=${hasM3u ? "да" : "нет"}`,
         resp.ok && hasM3u ? "info" : "error",
         9000
       );
@@ -629,7 +630,8 @@
         "error",
         8000
       );
-    }, 15000);
+      probeManifestOnClient(token, activeUrl, chName);
+    }, 10000);
   }
 
   function startHlsStream(token, url, chName, originalUrl) {
@@ -644,10 +646,10 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 18000 : 12000,
-      manifestLoadingMaxRetry: mobile ? 1 : 4,
-      manifestLoadingRetryDelay: 1500,
-      fragLoadingTimeOut: mobile ? 20000 : 15000,
+      manifestLoadingTimeOut: mobile ? 9500 : 12000,
+      manifestLoadingMaxRetry: mobile ? 0 : 4,
+      manifestLoadingRetryDelay: 1200,
+      fragLoadingTimeOut: mobile ? 14000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
@@ -670,13 +672,14 @@
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && !manifestRetryTried) {
+        const shouldRetry5xx = data.response && (data.response.code === 429 || data.response.code >= 500);
+        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry5xx && !manifestRetryTried) {
           manifestRetryTried = true;
           const sep = url.includes("?") ? "&" : "?";
           const retryUrl = `${url}${sep}_t=${Date.now()}`;
           try { hls.destroy(); } catch (_) {}
           hls = null;
-          setStatus(`Манифест «${chName}» не ответил${code} — повтор...`, "info", 3500);
+          setStatus(`Манифест «${chName}»${code} — повтор...`, "info", 3500);
           startHlsStream(token, retryUrl, chName, originalUrl);
           return;
         }
