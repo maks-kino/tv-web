@@ -15,6 +15,7 @@
   let mediaRecoverTried = false;
   let proxyRetryIndex = 0;
   let mobileStallTimer = null;
+  let activeStreamToken = 0;
 
   let playQueue = [];
   let playIndex = -1;
@@ -46,7 +47,7 @@
 
   function setStatus(msg, kind, timeoutMs) {
     if (window.TVApp && typeof window.TVApp.setStatus === "function") {
-      window.TVApp.setStatus(msg, kind || "info", timeoutMs || 6500);
+      window.TVApp.setStatus(msg, kind || "info", timeoutMs || 7000);
     }
   }
 
@@ -565,7 +566,7 @@
     }
     const single = String(window.MAXTV_HLS_PROXY || cfgObj.hlsProxy || "").trim();
     if (single) list.push(single);
-    if (!list.length && isMobileDevice()) list.push(DEFAULT_WORKER_PROXY);
+    if (!list.length) list.push(DEFAULT_WORKER_PROXY);
     return Array.from(new Set(list));
   }
 
@@ -583,28 +584,24 @@
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  function armMobileStallWatchdog(chName, originalUrl) {
+  function armMobileStallWatchdog(token, chName, originalUrl) {
     clearMobileStallTimer();
     if (!isMobileDevice() || !videoEl) return;
     mobileStallTimer = setTimeout(() => {
-      if (!isPlayerOpen || !videoEl) return;
+      if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       const proxies = getProxyList();
-      const isMixed = location.protocol === "https:" && /^http:\/\//i.test(originalUrl || "");
       if (originalUrl && proxyRetryIndex < proxies.length) {
         const prefix = proxies[proxyRetryIndex++];
         setStatus(`Мобильный поток «${chName}» не стартовал — пробуем прокси #${proxyRetryIndex}...`, "info", 3500);
-        startHlsStream(applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
+        startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
         return;
       }
-      const hint = isMixed
-        ? " (HTTP-поток блокируется на HTTPS-странице)"
-        : " (поток не отвечает или блокируется CORS)";
-      setStatus(`Канал «${chName}» не открылся на телефоне${hint}.`, "error", 7000);
-    }, 9000);
+      setStatus(`Канал «${chName}» не открылся на телефоне (поток не начал воспроизведение).`, "error", 8000);
+    }, 11000);
   }
 
-  function startHlsStream(url, chName, originalUrl) {
+  function startHlsStream(token, url, chName, originalUrl) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) {
       try { hls.destroy(); } catch (_) {}
@@ -616,40 +613,38 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 10000 : 10000,
-      fragLoadingTimeOut: mobile ? 12000 : 20000,
+      manifestLoadingTimeOut: 12000,
+      fragLoadingTimeOut: 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
     });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
-    armMobileStallWatchdog(chName, originalUrl);
+    armMobileStallWatchdog(token, chName, originalUrl);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (token !== activeStreamToken) return;
       applyDefaultVolume();
       tryPlayPlayPromise();
     });
 
     hls.on(window.Hls.Events.ERROR, (_, data) => {
-      if (!data || !data.fatal || !hls) return;
+      if (token !== activeStreamToken || !data || !data.fatal || !hls) return;
       clearMobileStallTimer();
       const details = data.details || "error";
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
         const proxies = getProxyList();
-        if (originalUrl && proxyRetryIndex < proxies.length) {
+        const alreadyProxied = url.includes("workers.dev");
+        if (originalUrl && !alreadyProxied && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
-          setStatus(`CORS/сеть: пробуем прокси #${proxyRetryIndex} для «${chName}»...`, "info", 3500);
-          startHlsStream(applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
+          setStatus(`Сеть/CORS: пробуем прокси #${proxyRetryIndex} для «${chName}»...`, "info", 3500);
+          startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
           return;
         }
-        const isMixed = location.protocol === "https:" && /^http:\/\//i.test(originalUrl || "");
-        const hint = isMixed
-          ? " (HTTP-поток блокируется на HTTPS-странице GitHub Pages)"
-          : " (сервер не отдаёт CORS; нужен прокси в TV_CONFIG.hlsProxies)";
-        setStatus(`CORS или сетевая ошибка манифеста «${chName}» (${details}${code})${hint}: ${originalUrl}`, "error", 8000);
+        setStatus(`Ошибка загрузки потока «${chName}» (${details}${code}).`, "error", 8000);
         try { hls.destroy(); } catch (_) {}
         hls = null;
       } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
@@ -670,6 +665,7 @@
     const len = playQueue.length;
     playIndex = ((index % len) + len) % len;
     const ch = playQueue[playIndex];
+    const token = ++activeStreamToken;
     returnChannelKey = favKey(ch);
     hlsFallbackTried = false;
     mediaRecoverTried = false;
@@ -686,14 +682,16 @@
 
     const proxies = getProxyList();
     const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
-    const startUrl = isMixed && proxies.length ? applyProxyPrefix(proxies[proxyRetryIndex++], url) : url;
+    const shouldProxyFirst = isMobileDevice() && /^http:\/\//i.test(url) && proxies.length > 0;
+    const startUrl = shouldProxyFirst ? applyProxyPrefix(proxies[proxyRetryIndex++], url) : url;
 
-    if (isHlsUrl(url) && startHlsStream(startUrl, ch.name || "Канал", url)) return;
+    if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url)) return;
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       videoEl.src = startUrl;
-      armMobileStallWatchdog(ch.name || "Канал", url);
+      armMobileStallWatchdog(token, ch.name || "Канал", url);
       videoEl.addEventListener("loadedmetadata", () => {
+        if (token !== activeStreamToken) return;
         clearMobileStallTimer();
         applyDefaultVolume();
         tryPlayPlayPromise();
@@ -708,8 +706,9 @@
     else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
     videoEl.appendChild(source);
     videoEl.src = startUrl;
-    armMobileStallWatchdog(ch.name || "Канал", url);
+    armMobileStallWatchdog(token, ch.name || "Канал", url);
     videoEl.addEventListener("loadedmetadata", () => {
+      if (token !== activeStreamToken) return;
       clearMobileStallTimer();
       applyDefaultVolume();
       tryPlayPlayPromise();
@@ -739,6 +738,7 @@
   function closePlayer(fromPopState) {
     if (!isPlayerOpen) return;
     isPlayerOpen = false;
+    activeStreamToken++;
     if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
     if (osdBadge) osdBadge.classList.remove("visible");
     destroyPlayer();
@@ -774,15 +774,14 @@
       const url = (ch.url || "").trim();
       const err = videoEl.error;
       const code = err ? err.code : 0;
-      const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
 
       if (code === 4 && !hls && !hlsFallbackTried && url && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
         const proxies = getProxyList();
-        const fallbackUrl = (isMobileDevice() && isMixed && proxies.length)
+        const fallbackUrl = (isMobileDevice() && /^http:\/\//i.test(url) && proxies.length)
           ? applyProxyPrefix(proxies[0], url)
           : url;
-        if (startHlsStream(fallbackUrl, ch.name || "Канал", url)) return;
+        if (startHlsStream(activeStreamToken, fallbackUrl, ch.name || "Канал", url)) return;
       }
 
       let msg = "Ошибка воспроизведения потока.";
