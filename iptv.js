@@ -78,6 +78,10 @@
     }
   }
 
+  function isAlreadyProxied(url) {
+    return /workers\.dev\/\?url=/i.test(url || "");
+  }
+
   function ensureChannelHeaderControls() {
     if (!channelColTitle) return;
 
@@ -571,7 +575,7 @@
   }
 
   function applyProxyPrefix(prefix, url) {
-    if (!prefix || url.startsWith(prefix)) return url;
+    if (!prefix || !url || isAlreadyProxied(url) || url.startsWith(prefix)) return url;
     if (prefix.includes("{url}")) {
       return prefix.replace("{url}", encodeURIComponent(url));
     }
@@ -591,7 +595,7 @@
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       const proxies = getProxyList();
-      if (originalUrl && proxyRetryIndex < proxies.length) {
+      if (originalUrl && !isAlreadyProxied(originalUrl) && proxyRetryIndex < proxies.length) {
         const prefix = proxies[proxyRetryIndex++];
         setStatus(`Мобильный поток «${chName}» не стартовал — пробуем прокси #${proxyRetryIndex}...`, "info", 3500);
         startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
@@ -637,8 +641,7 @@
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
         const proxies = getProxyList();
-        const alreadyProxied = url.includes("workers.dev");
-        if (originalUrl && !alreadyProxied && proxyRetryIndex < proxies.length) {
+        if (originalUrl && !isAlreadyProxied(url) && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
           setStatus(`Сеть/CORS: пробуем прокси #${proxyRetryIndex} для «${chName}»...`, "info", 3500);
           startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
@@ -681,8 +684,7 @@
     }
 
     const proxies = getProxyList();
-    const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
-    const shouldProxyFirst = isMobileDevice() && /^http:\/\//i.test(url) && proxies.length > 0;
+    const shouldProxyFirst = isMobileDevice() && /^http:\/\//i.test(url) && !isAlreadyProxied(url) && proxies.length > 0;
     const startUrl = shouldProxyFirst ? applyProxyPrefix(proxies[proxyRetryIndex++], url) : url;
 
     if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url)) return;
@@ -778,7 +780,7 @@
       if (code === 4 && !hls && !hlsFallbackTried && url && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
         const proxies = getProxyList();
-        const fallbackUrl = (isMobileDevice() && /^http:\/\//i.test(url) && proxies.length)
+        const fallbackUrl = (isMobileDevice() && /^http:\/\//i.test(url) && !isAlreadyProxied(url) && proxies.length)
           ? applyProxyPrefix(proxies[0], url)
           : url;
         if (startHlsStream(activeStreamToken, fallbackUrl, ch.name || "Канал", url)) return;
