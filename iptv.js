@@ -589,46 +589,55 @@
     if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  async function probeManifestOnClient(token, targetUrl, chName) {
+  async function probeManifestOnClient(token, targetUrl, chName, originalUrl) {
     if (!isMobileDevice() || !targetUrl) return;
     const started = Date.now();
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 16000) : null;
     try {
-      const resp = await fetch(targetUrl, {
-        cache: "no-store",
-        signal: controller ? controller.signal : undefined
-      });
-      if (timer) clearTimeout(timer);
+      const resp = await fetch(targetUrl, { cache: "no-store" });
       const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
-      const body = await resp.text().catch(() => "");
-      const hasM3u = body.includes("#EXTM3U");
+      let sample = "";
+      if (resp.body && typeof resp.body.getReader === "function") {
+        const reader = resp.body.getReader();
+        const chunk = await reader.read().catch(() => ({ done: true }));
+        try { reader.cancel(); } catch (_) {}
+        if (chunk && chunk.value) {
+          sample = new TextDecoder().decode(chunk.value);
+        }
+      } else {
+        sample = await resp.text().catch(() => "");
+      }
+      const hasM3u = sample.includes("#EXTM3U");
+      const cfRay = resp.headers.get("cf-ray") || "-";
       setStatus(
-        `«${chName}»: fetch ${elapsed}мс HTTP ${resp.status}, #EXTM3U=${hasM3u ? "да" : "нет"}`,
+        `«${chName}»: прокси ${elapsed}мс HTTP ${resp.status} ray=${cfRay} #EXTM3U=${hasM3u ? "да" : "нет"}`,
         resp.ok && hasM3u ? "info" : "error",
         9000
       );
     } catch (err) {
-      if (timer) clearTimeout(timer);
       const elapsed = Date.now() - started;
       if (token !== activeStreamToken) return;
       const errName = err && err.name ? err.name : "FetchError";
-      setStatus(`«${chName}»: fetch ${elapsed}мс (${errName}).`, "error", 9000);
+      setStatus(`«${chName}»: прокси ${elapsed}мс (${errName}).`, "error", 9000);
+      if (originalUrl && /^https:\/\//i.test(originalUrl) && !hlsFallbackTried) {
+        hlsFallbackTried = true;
+        startHlsStream(token, originalUrl, chName, originalUrl);
+      }
     }
   }
 
-  function armMobileStallWatchdog(token, chName, activeUrl) {
+  function armMobileStallWatchdog(token, chName, activeUrl, originalUrl) {
     clearMobileStallTimer();
     if (!isMobileDevice() || !videoEl) return;
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
       setStatus(
-        `Канал «${chName}» не открылся на телефоне (readyState=${videoEl.readyState}, netState=${videoEl.networkState}).`,
-        "error",
+        `Канал «${chName}» не дал кадры (readyState=${videoEl.readyState}, netState=${videoEl.networkState}) — проверяем прокси...`,
+        "info",
         8000
       );
+      probeManifestOnClient(token, activeUrl, chName, originalUrl);
     }, 15000);
   }
 
@@ -644,17 +653,17 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
-      manifestLoadingTimeOut: mobile ? 18000 : 12000,
+      manifestLoadingTimeOut: mobile ? 20000 : 12000,
       manifestLoadingMaxRetry: mobile ? 1 : 4,
       manifestLoadingRetryDelay: 1500,
-      fragLoadingTimeOut: mobile ? 20000 : 15000,
+      fragLoadingTimeOut: mobile ? 22000 : 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
       }
     });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
-    armMobileStallWatchdog(token, chName, url);
+    armMobileStallWatchdog(token, chName, url, originalUrl);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
@@ -670,13 +679,14 @@
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && !manifestRetryTried) {
+        const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 0 || data.response.code === 429 || data.response.code >= 500);
+        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry) {
           manifestRetryTried = true;
           const sep = url.includes("?") ? "&" : "?";
           const retryUrl = `${url}${sep}_t=${Date.now()}`;
           try { hls.destroy(); } catch (_) {}
           hls = null;
-          setStatus(`Манифест «${chName}» не ответил${code} — повтор...`, "info", 3500);
+          setStatus(`Манифест «${chName}»${code} — повтор...`, "info", 3500);
           startHlsStream(token, retryUrl, chName, originalUrl);
           return;
         }
@@ -690,7 +700,7 @@
           return;
         }
         setStatus(`Ошибка загрузки потока «${chName}» (${details}${code}).`, "error", 8000);
-        probeManifestOnClient(token, url, chName);
+        probeManifestOnClient(token, url, chName, originalUrl);
         try { hls.destroy(); } catch (_) {}
         hls = null;
       } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
@@ -735,7 +745,7 @@
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       videoEl.src = startUrl;
-      armMobileStallWatchdog(token, ch.name || "Канал", startUrl);
+      armMobileStallWatchdog(token, ch.name || "Канал", startUrl, url);
       videoEl.addEventListener("loadedmetadata", () => {
         if (token !== activeStreamToken) return;
         clearMobileStallTimer();
@@ -752,7 +762,7 @@
     else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
     videoEl.appendChild(source);
     videoEl.src = startUrl;
-    armMobileStallWatchdog(token, ch.name || "Канал", startUrl);
+    armMobileStallWatchdog(token, ch.name || "Канал", startUrl, url);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
