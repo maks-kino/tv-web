@@ -49,8 +49,9 @@
   const videoEl = document.getElementById("videoEl");
 
   function setStatus(msg, kind, timeoutMs) {
+    const defMs = kind === "error" ? 12000 : 5000;
     if (window.TVApp && typeof window.TVApp.setStatus === "function") {
-      window.TVApp.setStatus(msg, kind || "info", timeoutMs || 5000);
+      window.TVApp.setStatus(msg, kind || "info", timeoutMs || defMs);
     }
   }
 
@@ -582,11 +583,10 @@
       playWhenReady();
     }, { once: true });
     playWhenReady();
-    setStatus(`Запуск «${chName}»...`, "info", 3000);
     return true;
   }
 
-  function runFastFallback(token, chName, originalUrl, proxyUsed) {
+  function runFastFallback(token, chName, originalUrl, proxyUsed, reasonText) {
     if (fallbackTried || token !== activeStreamToken) return false;
     fallbackTried = true;
     if (proxyUsed) blockedProxies.add(proxyUsed);
@@ -594,6 +594,7 @@
     const httpsUrl = originalUrl.replace(/^http:\/\//i, "https://");
     const targetUrl = isHttpsPage() ? httpsUrl : originalUrl;
 
+    setStatus(`«${chName}»: ${reasonText} — пробуем прямой HTTPS...`, "error", 9000);
     if (window.Hls && window.Hls.isSupported()) {
       return startHlsStream(token, targetUrl, chName, originalUrl, "");
     }
@@ -605,14 +606,12 @@
 
   function armFastStallWatchdog(token, chName, originalUrl, proxyUsed) {
     clearMobileStallTimer();
-    if (!isMobileDevice() || !videoEl) return;
+    if (!isMobileDevice() || !videoEl || !proxyUsed) return;
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
-      if (!runFastFallback(token, chName, originalUrl, proxyUsed)) {
-        setStatus(`Поток «${chName}» не ответил в мобильной сети.`, "error", 5000);
-      }
-    }, 2800);
+      runFastFallback(token, chName, originalUrl, proxyUsed, "прокси не ответил за 2.2 с");
+    }, 2200);
   }
 
   function startHlsStream(token, url, chName, originalUrl, proxyUsed) {
@@ -625,10 +624,12 @@
     hls = new window.Hls({
       enableWorker: !mobile,
       lowLatencyMode: false,
-      backBufferLength: mobile ? 12 : 30,
-      manifestLoadingTimeOut: mobile ? 3500 : 10000,
+      backBufferLength: mobile ? 10 : 30,
+      manifestLoadingTimeOut: mobile ? 3000 : 10000,
       manifestLoadingMaxRetry: 0,
-      fragLoadingTimeOut: mobile ? 7000 : 12000,
+      fragLoadingTimeOut: mobile ? 6000 : 12000,
+      fragLoadingMaxRetry: mobile ? 1 : 3,
+      fragLoadingRetryDelay: mobile ? 400 : 800,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
     });
 
@@ -653,13 +654,14 @@
       }
 
       const elapsedMs = Date.now() - streamStartedAt;
-      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && runFastFallback(token, chName, originalUrl, proxyUsed)) {
-        setStatus(`Переключаем «${chName}» на прямой маршрут...`, "info", 3000);
+      const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
+      const detail = `${data.details || "error"}${code}`;
+
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && proxyUsed && runFastFallback(token, chName, originalUrl, proxyUsed, detail)) {
         return;
       }
 
-      const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
-      setStatus(`Ошибка «${chName}»: ${data.details || "error"}${code} (${elapsedMs} мс).`, "error", 6000);
+      setStatus(`Ошибка «${chName}»: ${detail} (${elapsedMs} мс).`, "error", 12000);
       try { hls.destroy(); } catch (_) {}
       hls = null;
     });
@@ -681,7 +683,7 @@
 
     const url = (ch.url || "").trim();
     if (!url || !/^https?:\/\//i.test(url)) {
-      setStatus("Некорректная ссылка потока у канала «" + (ch.name || "Канал") + "».", "error", 4500);
+      setStatus("Некорректная ссылка потока у канала «" + (ch.name || "Канал") + "».", "error", 12000);
       return;
     }
 
@@ -759,13 +761,12 @@
       clearMobileStallTimer();
       const ch = playQueue[playIndex] || {};
       const url = (ch.url || "").trim();
-      if (url && !fallbackTried && runFastFallback(activeStreamToken, ch.name || "Канал", url, "")) return;
       const code = videoEl.error ? videoEl.error.code : 0;
       let msg = "Ошибка воспроизведения потока.";
       if (code === 4) msg = "Видео в поддерживаемом формате не найдено (CORS или недоступный поток).";
       else if (code === 2) msg = "Сетевая ошибка при загрузке потока.";
       else if (code === 3) msg = "Ошибка декодирования видеопотока.";
-      setStatus(msg, "error", 5000);
+      setStatus(msg, "error", 12000);
     });
   }
 
@@ -820,7 +821,7 @@
         registerAndActivatePlaylist(f.name, "file", parseM3U(text, "Без папки", ""), "");
         setStatus(`Загружен плейлист: ${f.name}`, "ok", 3000);
       } catch (err) {
-        setStatus("Ошибка чтения M3U: " + (err && err.message ? err.message : err), "error", 4500);
+        setStatus("Ошибка чтения M3U: " + (err && err.message ? err.message : err), "error", 12000);
       }
       e.target.value = "";
     });
@@ -845,7 +846,7 @@
         registerAndActivatePlaylist(url, "url", parseM3U(text, "Без папки", url), url);
         setStatus("Плейлист загружен.", "ok", 2500);
       } catch (err) {
-        setStatus("Ошибка загрузки M3U (возможно CORS): " + (err && err.message ? err.message : err), "error", 5000);
+        setStatus("Ошибка загрузки M3U (возможно CORS): " + (err && err.message ? err.message : err), "error", 12000);
       }
     });
   }
