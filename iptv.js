@@ -18,6 +18,8 @@
   let proxyRetryIndex = 0;
   let mobileStallTimer = null;
   let activeStreamToken = 0;
+  let streamStartedAt = 0;
+  const blockedProxies = new Set();
 
   let playQueue = [];
   let playIndex = -1;
@@ -573,11 +575,16 @@
     const single = String(window.MAXTV_HLS_PROXY || cfgObj.hlsProxy || "").trim();
     if (single) list.push(single);
     if (!list.length) list.push(DEFAULT_WORKER_PROXY);
-    return Array.from(new Set(list));
+    return Array.from(new Set(list)).filter((p) => !blockedProxies.has(p));
   }
 
   function applyProxyPrefix(prefix, url) {
     if (!prefix || !url || isAlreadyProxied(url) || url.startsWith(prefix)) return url;
+    try {
+      new URL(prefix);
+    } catch (_) {
+      return url;
+    }
     if (prefix.includes("{url}")) {
       return prefix.replace("{url}", encodeURIComponent(url));
     }
@@ -597,7 +604,7 @@
       hls = null;
     }
     videoEl.src = url;
-    setStatus(`Пробуем нативный плеер для «${chName}»...`, "info", 5000);
+    setStatus(`Нативный плеер для «${chName}»...`, "info", 5000);
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
       clearMobileStallTimer();
@@ -613,8 +620,8 @@
     hlsFallbackTried = true;
     const directUrl = originalUrl;
     const httpsDirect = originalUrl.replace(/^http:\/\//i, "https://");
-    if (startHlsStream(token, directUrl, chName, directUrl)) return true;
-    if (httpsDirect !== directUrl && startHlsStream(token, httpsDirect, chName, httpsDirect)) return true;
+    if (startHlsStream(token, directUrl, chName, directUrl, false)) return true;
+    if (httpsDirect !== directUrl && startHlsStream(token, httpsDirect, chName, httpsDirect, false)) return true;
     if (videoEl && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       return tryNativeHlsFallback(token, directUrl, chName);
     }
@@ -633,13 +640,14 @@
     }, 9000);
   }
 
-  function startHlsStream(token, url, chName, originalUrl) {
+  function startHlsStream(token, url, chName, originalUrl, proxyPrefixUsed) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) {
       try { hls.destroy(); } catch (_) {}
       hls = null;
     }
     mediaRecoverTried = false;
+    streamStartedAt = Date.now();
     const mobile = isMobileDevice();
     hls = new window.Hls({
       enableWorker: !mobile,
@@ -669,8 +677,22 @@
       clearMobileStallTimer();
       const details = data.details || "error";
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
+      const elapsedMs = Date.now() - streamStartedAt;
+      const isInstantProxyTypeError = Boolean(proxyPrefixUsed) && elapsedMs <= 2500 && (!data.response || data.response.code === 0);
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        if (isInstantProxyTypeError) {
+          blockedProxies.add(proxyPrefixUsed);
+          try { hls.destroy(); } catch (_) {}
+          hls = null;
+          if (mobile && tryNextMobileFallback(token, chName, originalUrl)) {
+            setStatus(`Прокси недоступен (${elapsedMs} мс), пробуем напрямую...`, "info", 4000);
+            return;
+          }
+          setStatus(`Прокси упал (${elapsedMs} мс), прямой поток недоступен.`, "error", 7000);
+          return;
+        }
+
         const shouldRetry = !manifestRetryTried && (!data.response || data.response.code === 0 || data.response.code === 429 || data.response.code >= 500);
         if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && shouldRetry) {
           manifestRetryTried = true;
@@ -679,16 +701,18 @@
           try { hls.destroy(); } catch (_) {}
           hls = null;
           setStatus(`Манифест «${chName}»${code} — повтор...`, "info", 3500);
-          startHlsStream(token, retryUrl, chName, originalUrl);
+          startHlsStream(token, retryUrl, chName, originalUrl, proxyPrefixUsed);
           return;
         }
+
         const proxies = getProxyList();
         if (originalUrl && !isAlreadyProxied(url) && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
+          const proxiedUrl = applyProxyPrefix(prefix, originalUrl);
           try { hls.destroy(); } catch (_) {}
           hls = null;
           setStatus(`Сеть/CORS: пробуем прокси #${proxyRetryIndex} для «${chName}»...`, "info", 3500);
-          startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
+          startHlsStream(token, proxiedUrl, chName, originalUrl, prefix);
           return;
         }
         if (mobile && tryNextMobileFallback(token, chName, originalUrl)) {
@@ -733,9 +757,10 @@
 
     const proxies = getProxyList();
     const shouldProxyFirst = isMobileDevice() && /^http:\/\//i.test(url) && !isAlreadyProxied(url) && proxies.length > 0;
-    const startUrl = shouldProxyFirst ? applyProxyPrefix(proxies[proxyRetryIndex++], url) : url;
+    const activePrefix = shouldProxyFirst ? proxies[proxyRetryIndex++] : "";
+    const startUrl = activePrefix ? applyProxyPrefix(activePrefix, url) : url;
 
-    if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url)) return;
+    if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url, activePrefix)) return;
 
     if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
       tryNativeHlsFallback(token, startUrl, ch.name || "Канал");
@@ -821,10 +846,11 @@
       if (code === 4 && !hls && !hlsFallbackTried && url && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
         const proxies = getProxyList();
-        const fallbackUrl = (isMobileDevice() && /^http:\/\//i.test(url) && !isAlreadyProxied(url) && proxies.length)
-          ? applyProxyPrefix(proxies[0], url)
-          : url;
-        if (startHlsStream(activeStreamToken, fallbackUrl, ch.name || "Канал", url)) return;
+        const activePrefix = (isMobileDevice() && /^http:\/\//i.test(url) && !isAlreadyProxied(url) && proxies.length)
+          ? proxies[0]
+          : "";
+        const fallbackUrl = activePrefix ? applyProxyPrefix(activePrefix, url) : url;
+        if (startHlsStream(activeStreamToken, fallbackUrl, ch.name || "Канал", url, activePrefix)) return;
       }
 
       let msg = "Ошибка воспроизведения потока.";
@@ -919,6 +945,7 @@
               break;
             } catch (pErr) {
               lastErr = pErr;
+              if (pErr instanceof TypeError) blockedProxies.add(prefix);
             }
           }
           if (lastErr) throw lastErr;
