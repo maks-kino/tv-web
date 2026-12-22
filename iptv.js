@@ -14,6 +14,7 @@
   let hls = null;
   let hlsFallbackTried = false;
   let mediaRecoverTried = false;
+  let workerProxyTried = false;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
   let waitHeartbeatTimer = null;
@@ -633,6 +634,12 @@
     } catch (_) {}
     const single = String(window.MAXTV_HLS_PROXY || cfgObj.hlsProxy || "").trim();
     if (single && !blockedProxies.has(single)) return single;
+    if (Array.isArray(cfgObj.hlsProxies)) {
+      for (const p of cfgObj.hlsProxies) {
+        const cand = String(p || "").trim();
+        if (cand && !blockedProxies.has(cand)) return cand;
+      }
+    }
     if (!blockedProxies.has(DEFAULT_WORKER_PROXY)) return DEFAULT_WORKER_PROXY;
     return "";
   }
@@ -670,13 +677,13 @@
     return true;
   }
 
-  function startHlsStream(token, url, chName) {
+  function startHlsStream(token, url, chName, rawUrl, viaWorker) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
     streamStartedAt = Date.now();
     const mobile = isMobileDevice();
-    pushPersistentLog(`HLS load -> ${url}`, "info");
+    pushPersistentLog(`HLS load${viaWorker ? " (worker)" : ""} -> ${url}`, "info");
 
     hls = new window.Hls({
       enableWorker: !mobile,
@@ -716,6 +723,30 @@
         return;
       }
 
+      const canRetryWorker =
+        !mobile &&
+        isHttpsPage() &&
+        !workerProxyTried &&
+        rawUrl &&
+        !isAlreadyProxied(url) &&
+        (data.type === window.Hls.ErrorTypes.NETWORK_ERROR || data.details === "manifestLoadError");
+
+      if (canRetryWorker) {
+        const prefix = getProxyPrefix();
+        const proxiedUrl = applyProxyPrefix(prefix, rawUrl);
+        if (proxiedUrl && proxiedUrl !== url) {
+          workerProxyTried = true;
+          pushPersistentLog(`Повтор через воркер -> ${proxiedUrl}`, "info");
+          startHlsStream(token, proxiedUrl, chName, rawUrl, true);
+          return;
+        }
+      }
+
+      if (viaWorker) {
+        const prefix = getProxyPrefix();
+        if (prefix) blockedProxies.add(prefix);
+      }
+
       setStatus(`Фатальная ошибка «${chName}»: ${detail}`, "error", 60000);
       try { hls.destroy(); } catch (_) {}
       hls = null;
@@ -733,6 +764,7 @@
     returnChannelKey = favKey(ch);
     hlsFallbackTried = false;
     mediaRecoverTried = false;
+    workerProxyTried = false;
     showOsd(ch, playIndex, len);
     destroyPlayer();
 
@@ -751,7 +783,14 @@
       return;
     }
 
-    if (isHlsUrl(url) && startHlsStream(token, targetUrl, ch.name || "Канал")) return;
+    if (isHlsUrl(url)) {
+      const mobile = isMobileDevice();
+      const prefix = (!mobile && isHttpsPage()) ? getProxyPrefix() : "";
+      const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
+      const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
+      if (useWorkerNow) workerProxyTried = true;
+      if (startHlsStream(token, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow)) return;
+    }
 
     if (canNative) {
       startNativeHls(token, targetUrl);
@@ -835,7 +874,11 @@
 
       if (!hlsFallbackTried && isHlsUrl(url) && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
-        startHlsStream(activeStreamToken, targetUrl, ch.name || "Канал");
+        const prefix = (!isMobileDevice() && isHttpsPage()) ? getProxyPrefix() : "";
+        const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
+        const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
+        if (useWorkerNow) workerProxyTried = true;
+        startHlsStream(activeStreamToken, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow);
         return;
       }
 
