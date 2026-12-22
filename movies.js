@@ -1,0 +1,825 @@
+(function () {
+  "use strict";
+
+  var cfg = window.TV_CONFIG || {};
+  var storageCfg = cfg.storage || {};
+  var endpoints = cfg.endpoints || {};
+  var watchUrls = cfg.watchUrls || {};
+  var apiKeys = Array.isArray(cfg.apiKeys) && cfg.apiKeys.length ? cfg.apiKeys : [];
+  var keyIdx = 0;
+
+  var DETAILS_CACHE_KEY = storageCfg.detailsCache || "kp_tv_cache_details_v1";
+  var SEASONS_CACHE_KEY = storageCfg.seasonsCache || "kp_tv_cache_seasons_v1";
+  var DETAILS_TTL = storageCfg.detailsTtlMs || (48 * 60 * 60 * 1000);
+  var SEASONS_TTL = storageCfg.seasonsTtlMs || (24 * 60 * 60 * 1000);
+
+  var MONTHS_RU = [
+    "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+    "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
+  ];
+
+  var lastRows = [];
+  var lastTotal = 0;
+  var lastQuery = "";
+  var feedMode = "search";
+  var activeView = "search";
+  var viewMode = "list";
+  var sortKey = "";
+  var sortDir = "";
+  var categoryFilter = "";
+  var currentPage = 1;
+  var totalPages = 1;
+  var isLoading = false;
+  var premieresOffset = 0;
+  var popularPage = 1;
+  var pickerEl = null;
+  var fallbackRows = [];
+  var dragFromIdx = -1;
+
+  function el(id) { return document.getElementById(id); }
+  function hasText(v) { return v !== undefined && v !== null && String(v).trim() !== ""; }
+  function isMobile() {
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 680;
+  }
+  function effMode() { return isMobile() ? "list" : viewMode; }
+
+  function renderMoviesViewIcons(activeMode) {
+    var btnList = el("view-list-btn");
+    var btnCards = el("view-cards-btn");
+    if (btnList) {
+      btnList.classList.add("iptv-icon-btn");
+      btnList.setAttribute("aria-label", "Список");
+      btnList.title = "Список";
+      btnList.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        '<rect x="3" y="4.5" width="14" height="2.2" rx="1.1"></rect>' +
+        '<rect x="3" y="8.9" width="14" height="2.2" rx="1.1"></rect>' +
+        '<rect x="3" y="13.3" width="14" height="2.2" rx="1.1"></rect>' +
+        "</svg>";
+      btnList.classList.toggle("active", activeMode === "list");
+    }
+    if (btnCards) {
+      btnCards.classList.add("iptv-icon-btn");
+      btnCards.setAttribute("aria-label", "Карточки");
+      btnCards.title = "Карточки";
+      btnCards.innerHTML =
+        '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+        '<rect x="3.5" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="11.3" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="3.5" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
+        '<rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
+        "</svg>";
+      btnCards.classList.toggle("active", activeMode === "cards");
+    }
+  }
+
+  function parseNum(v) {
+    var m = String(v || "").replace(",", ".").match(/-?\d+(?:\.\d+)?/);
+    return m ? parseFloat(m[0]) : NaN;
+  }
+
+  function getCategories(rows) {
+    var map = Object.create(null);
+    (rows || []).forEach(function (r) {
+      var c = String((r && r.category) || "").trim();
+      if (c) map[c] = true;
+    });
+    return Object.keys(map).sort(function (a, b) { return a.localeCompare(b, "ru"); });
+  }
+
+  function getCurrentSourceRows() {
+    if (activeView !== "search") {
+      var col = findCol(activeView);
+      return (col && col.items) || [];
+    }
+    return lastRows || [];
+  }
+
+  function applySortAndFilter(rows) {
+    var list = (rows || []).slice();
+    if (categoryFilter) {
+      list = list.filter(function (r) { return String(r.category || "").trim() === categoryFilter; });
+    }
+    if ((sortKey === "year" || sortKey === "rating") && sortDir) {
+      var factor = sortDir === "asc" ? 1 : -1;
+      list.sort(function (a, b) {
+        var na = parseNum(a[sortKey]);
+        var nb = parseNum(b[sortKey]);
+        var aEmpty = Number.isNaN(na);
+        var bEmpty = Number.isNaN(nb);
+        if (aEmpty && bEmpty) return 0;
+        if (aEmpty) return 1;
+        if (bEmpty) return -1;
+        if (na !== nb) return (na - nb) * factor;
+        return String(a.title || "").localeCompare(String(b.title || ""), "ru");
+      });
+    }
+    return list;
+  }
+
+  function cycleHeader(key) {
+    var sourceRows = getCurrentSourceRows();
+    if (key === "category") {
+      var cats = getCategories(sourceRows);
+      if (!cats.length) categoryFilter = "";
+      else if (!categoryFilter) categoryFilter = cats[0];
+      else {
+        var idx = cats.indexOf(categoryFilter);
+        categoryFilter = (idx >= 0 && idx + 1 < cats.length) ? cats[idx + 1] : "";
+      }
+      sortKey = categoryFilter ? "category" : "";
+      sortDir = "";
+    } else if (key === "year" || key === "rating") {
+      categoryFilter = "";
+      if (sortKey !== key) { sortKey = key; sortDir = "desc"; }
+      else if (sortDir === "desc") { sortDir = "asc"; }
+      else { sortKey = ""; sortDir = ""; }
+    }
+    var isCol = activeView !== "search";
+    renderRows(sourceRows, isCol, isCol ? sourceRows.length : lastTotal);
+  }
+
+  function headerLabel(key) {
+    if (key === "year") return sortKey !== "year" || !sortDir ? "Год ↕" : (sortDir === "desc" ? "Год ↓" : "Год ↑");
+    if (key === "rating") return sortKey !== "rating" || !sortDir ? "Рейтинг ↕" : (sortDir === "desc" ? "Рейтинг ↓" : "Рейтинг ↑");
+    if (key === "category") return categoryFilter ? ("Категория: " + categoryFilter + " ↕") : "Категория ↕";
+    return "";
+  }
+
+  function loadCache(key) {
+    try { var raw = window.localStorage.getItem(key); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+  }
+  function saveCache(key, obj) {
+    try { window.localStorage.setItem(key, JSON.stringify(obj)); } catch (e) {}
+  }
+
+  function setCollectionScrollLock(locked) {
+    var shouldLock = Boolean(locked || pickerEl);
+    document.body.classList.toggle("col-lock", shouldLock);
+    document.documentElement.classList.toggle("col-lock", shouldLock);
+  }
+
+  function closeColDropdown() {
+    var list = el("col-list");
+    var trigger = el("col-trigger");
+    if (list) list.classList.remove("open");
+    if (trigger) trigger.setAttribute("aria-expanded", "false");
+    setCollectionScrollLock(false);
+  }
+
+  function toggleColDropdown() {
+    var list = el("col-list");
+    var trigger = el("col-trigger");
+    if (!list) return;
+    syncCollectionsUi();
+    var isOpen = list.classList.toggle("open");
+    if (trigger) trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    setCollectionScrollLock(isOpen);
+  }
+
+  function apiGet(url, ok, fail, attempt) {
+    var tryNum = attempt || 0;
+    var key = apiKeys[keyIdx % apiKeys.length] || "";
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", url, true);
+    if (key) xhr.setRequestHeader("X-API-KEY", key);
+    xhr.timeout = 14000;
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4) return;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { ok(JSON.parse(xhr.responseText)); } catch (e) { fail(e); }
+        return;
+      }
+      if ((xhr.status === 401 || xhr.status === 402 || xhr.status === 429) && tryNum + 1 < apiKeys.length) {
+        keyIdx = (keyIdx + 1) % apiKeys.length;
+        apiGet(url, ok, fail, tryNum + 1);
+        return;
+      }
+      fail(new Error("HTTP " + xhr.status));
+    };
+    xhr.ontimeout = function () { fail(new Error("timeout")); };
+    xhr.onerror = function () { fail(new Error("network")); };
+    xhr.send();
+  }
+
+  function loadCatalogFallback() {
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", "catalog.json", true);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState === 4 && xhr.status >= 200 && xhr.status < 300) {
+        try {
+          var d = JSON.parse(xhr.responseText);
+          if (d && Array.isArray(d.fallbackMovies)) fallbackRows = d.fallbackMovies;
+        } catch (e) {}
+      }
+    };
+    xhr.send();
+  }
+
+  function mapRecord(f) {
+    f = f || {};
+    var title = hasText(f.nameRu) ? f.nameRu.trim() : (hasText(f.nameEn) ? f.nameEn.trim() : (f.title || ""));
+    if (!title) return null;
+    var id = String(f.filmId || f.kinopoiskId || "").trim();
+    var poster = f.posterUrlPreview || f.posterUrl || f.poster || "";
+    var isSer = /series/i.test(String(f.type || "")) || Boolean(f.isSeries);
+    var cat = /мульт|anim/i.test(String(f.type || "")) ? "Мультфильм" : (isSer ? "Сериал" : "Фильм");
+    var rating = String(f.ratingKinopoisk || f.rating || "").trim();
+    var year = String(f.year || "").trim() || "—";
+    var base = isSer ? (watchUrls.seriesCx || "https://www.kinopoisk.cx/series/") : (watchUrls.filmCx || "https://www.kinopoisk.cx/film/");
+    var url = id ? (base + id + "/") : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title));
+    return {
+      filmId: id,
+      title: title,
+      subtitle: f.nameOriginal || f.subtitle || "",
+      year: year,
+      category: cat,
+      rating: rating,
+      duration: f.duration || "",
+      genres: Array.isArray(f.genres) ? f.genres.map(function (g) { return g.genre; }).join(", ") : (f.genres || ""),
+      countries: Array.isArray(f.countries) ? f.countries.map(function (c) { return c.country; }).join(", ") : (f.countries || ""),
+      description: f.description || "",
+      slogan: f.slogan || "",
+      poster: poster,
+      isSeries: isSer,
+      url: url
+    };
+  }
+
+  function getProfileSafe() {
+    if (window.TVApp && typeof window.TVApp.getProfile === "function") return window.TVApp.getProfile();
+    return { collections: [], viewMode: "list", lastCollectionId: "" };
+  }
+
+  function saveProfileSafe(nextProfile) {
+    if (window.TVApp && typeof window.TVApp.saveProfile === "function") window.TVApp.saveProfile(nextProfile);
+  }
+
+  function getCollections() { return getProfileSafe().collections || []; }
+  function findCol(id) { return getCollections().find(function (c) { return c.id === id; }) || null; }
+
+  function syncCollectionsUi() {
+    var p = getProfileSafe();
+    var cols = p.collections || [];
+    var col = activeView !== "search" ? findCol(activeView) : null;
+    if (!col) activeView = "search";
+    if (el("col-trigger-label")) {
+      el("col-trigger-label").textContent = col ? (col.name + " (" + (col.items || []).length + ")") : "Выберите коллекцию";
+    }
+    if (el("del-col-btn")) el("del-col-btn").disabled = !col;
+    var list = el("col-list");
+    if (!list) return;
+    list.innerHTML = "";
+    if (!cols.length) {
+      list.innerHTML = '<div class="col-option">—</div>';
+      return;
+    }
+    cols.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "col-option" + (col && col.id === c.id ? " active" : "");
+      b.textContent = c.name + " (" + (c.items || []).length + ")";
+      b.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        closeColDropdown();
+        openCollection(c.id);
+      });
+      list.appendChild(b);
+    });
+  }
+
+  function openCollection(id, skipSave) {
+    var p = getProfileSafe();
+    var col = findCol(id);
+    if (!col) return;
+    activeView = col.id;
+    categoryFilter = "";
+    sortKey = "";
+    sortDir = "";
+    if (!skipSave) {
+      saveProfileSafe({ collections: p.collections, viewMode: viewMode, lastCollectionId: col.id });
+      if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
+        window.TVApp.saveLastState({ tab: "movies", collectionId: col.id });
+      }
+    }
+    syncCollectionsUi();
+    renderRows(col.items || [], true, (col.items || []).length);
+  }
+
+  function restoreSavedCollectionOnBoot() {
+    var p = getProfileSafe();
+    var st = (window.TVApp && typeof window.TVApp.getLastState === "function")
+      ? window.TVApp.getLastState()
+      : { collectionId: "" };
+    var savedId = st.collectionId || p.lastCollectionId || "";
+    if (savedId && findCol(savedId)) {
+      openCollection(savedId, true);
+      return true;
+    }
+    syncCollectionsUi();
+    return false;
+  }
+
+  function closePicker() {
+    if (pickerEl && pickerEl.parentNode) pickerEl.parentNode.removeChild(pickerEl);
+    pickerEl = null;
+    var list = el("col-list");
+    setCollectionScrollLock(Boolean(list && list.classList.contains("open")));
+  }
+
+  function openPicker(btn, item) {
+    closePicker();
+    var p = getProfileSafe();
+    var cols = (p.collections || []).slice();
+    if (!cols.length) {
+      cols.push({ id: "col_" + Date.now(), name: "Посмотрю позже", items: [] });
+      saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: p.lastCollectionId });
+      syncCollectionsUi();
+    }
+    var menu = document.createElement("div");
+    menu.className = "picker-menu";
+    cols.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "picker-item";
+      b.textContent = "+ " + c.name;
+      b.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        closePicker();
+        c.items = c.items || [];
+        if (!c.items.some(function (x) { return x.title === item.title && x.year === item.year; })) {
+          c.items.push(item);
+        }
+        saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: p.lastCollectionId });
+        syncCollectionsUi();
+        renderRows(lastRows, false, lastTotal);
+        if (window.TVApp && window.TVApp.setStatus) {
+          window.TVApp.setStatus("Добавлено в «" + c.name + "».", "ok", 2200);
+        }
+      });
+      menu.appendChild(b);
+    });
+    document.body.appendChild(menu);
+    pickerEl = menu;
+    setCollectionScrollLock(true);
+    var r = btn.getBoundingClientRect();
+    menu.style.left = Math.max(12, Math.min(window.innerWidth - 245, r.left)) + "px";
+    menu.style.top = Math.max(12, r.bottom + 6) + "px";
+  }
+
+  function moveInCol(fromIdx, toIdx) {
+    var p = getProfileSafe();
+    var cols = (p.collections || []).slice();
+    var col = cols.find(function (c) { return c.id === activeView; });
+    if (!col || !Array.isArray(col.items) || fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= col.items.length || toIdx >= col.items.length) return;
+    var moved = col.items.splice(fromIdx, 1)[0];
+    col.items.splice(toIdx, 0, moved);
+    saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: col.id });
+    renderRows(col.items, true, col.items.length);
+  }
+
+  function attachDragHandlers(node, idx) {
+    node.draggable = true;
+    node.classList.add("draggable-item");
+    node.addEventListener("dragstart", function (ev) {
+      dragFromIdx = idx;
+      node.classList.add("dragging");
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.setData("text/plain", String(idx));
+      }
+    });
+    node.addEventListener("dragover", function (ev) {
+      ev.preventDefault();
+      if (dragFromIdx !== -1 && dragFromIdx !== idx) node.classList.add("drag-over");
+    });
+    node.addEventListener("dragleave", function () { node.classList.remove("drag-over"); });
+    node.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      node.classList.remove("drag-over");
+      var from = dragFromIdx;
+      dragFromIdx = -1;
+      if (from !== -1 && from !== idx) moveInCol(from, idx);
+    });
+    node.addEventListener("dragend", function () {
+      dragFromIdx = -1;
+      document.querySelectorAll(".dragging, .drag-over").forEach(function (n) {
+        n.classList.remove("dragging", "drag-over");
+      });
+    });
+  }
+
+  function removeFromCol(idx) {
+    var p = getProfileSafe();
+    var cols = (p.collections || []).slice();
+    var col = cols.find(function (c) { return c.id === activeView; });
+    if (!col || !Array.isArray(col.items)) return;
+    col.items.splice(idx, 1);
+    saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: col.id });
+    syncCollectionsUi();
+    renderRows(col.items, true, col.items.length);
+  }
+
+  function renderInfoModal(item, seasonsInfo) {
+    el("info-modal-title").textContent = item.title;
+    el("info-modal-sub").textContent = item.subtitle || "";
+    var poster = el("info-modal-poster");
+    poster.src = item.poster || "";
+    poster.style.display = item.poster ? "block" : "none";
+    var tags = [
+      item.year,
+      item.category,
+      item.rating ? "★ " + item.rating : "",
+      seasonsInfo || "",
+      item.duration || "",
+      item.genres,
+      item.countries
+    ].filter(hasText);
+    el("info-modal-tags").innerHTML = tags.map(function (t) { return '<span class="info-tag">' + t + "</span>"; }).join("");
+    el("info-modal-slogan").textContent = item.slogan ? "«" + item.slogan + "»" : "";
+    el("info-modal-desc").textContent = item.description || "Описание отсутствует.";
+  }
+
+  function openInfo(item) {
+    renderInfoModal(item, item.seasonsText || "");
+    el("info-modal-backdrop").classList.add("open");
+    setCollectionScrollLock(true);
+
+    var id = String(item.filmId || "").trim();
+    if (!id || !endpoints.filmDetail) return;
+
+    var now = Date.now();
+    var dCache = loadCache(DETAILS_CACHE_KEY);
+    var sCache = loadCache(SEASONS_CACHE_KEY);
+    var cachedDetail = dCache[id] && (now - dCache[id].ts < DETAILS_TTL) ? dCache[id].data : null;
+
+    var applyDetail = function (d) {
+      if (!d) return;
+      item.subtitle = d.nameOriginal || d.nameEn || item.subtitle;
+      item.description = d.description || d.shortDescription || item.description;
+      item.slogan = d.slogan || item.slogan;
+      item.genres = Array.isArray(d.genres) && d.genres.length ? d.genres.map(function (g) { return g.genre; }).join(", ") : item.genres;
+      item.countries = Array.isArray(d.countries) && d.countries.length ? d.countries.map(function (c) { return c.country; }).join(", ") : item.countries;
+      if (d.filmLength) item.duration = d.filmLength + " мин";
+      if (d.ratingKinopoisk) item.rating = String(d.ratingKinopoisk);
+      if (d.serial) item.isSeries = true;
+      renderInfoModal(item, item.seasonsText || "");
+    };
+
+    if (cachedDetail) {
+      applyDetail(cachedDetail);
+    } else {
+      apiGet(endpoints.filmDetail + id, function (d) {
+        dCache[id] = { ts: Date.now(), data: d };
+        saveCache(DETAILS_CACHE_KEY, dCache);
+        applyDetail(d);
+      }, function () {}, 0);
+    }
+
+    var isSer = Boolean(item.isSeries || /сериал/i.test(String(item.category || "")));
+    if (!isSer) return;
+
+    var cachedSeasons = sCache[id] && (now - sCache[id].ts < SEASONS_TTL) ? sCache[id].data : null;
+    var applySeasons = function (sData) {
+      var total = sData && typeof sData.total === "number"
+        ? sData.total
+        : (sData && Array.isArray(sData.items) ? sData.items.length : 0);
+      if (total > 0) {
+        item.seasonsText = "Сезонов: " + total;
+        renderInfoModal(item, item.seasonsText);
+      }
+    };
+
+    if (cachedSeasons) {
+      applySeasons(cachedSeasons);
+    } else {
+      apiGet(endpoints.filmDetail + id + "/seasons", function (sData) {
+        sCache[id] = { ts: Date.now(), data: sData };
+        saveCache(SEASONS_CACHE_KEY, sCache);
+        applySeasons(sData);
+      }, function () {}, 0);
+    }
+  }
+
+  function renderRows(rawRows, isCol, total) {
+    closePicker();
+    var out = el("out");
+    if (!out) return;
+    out.innerHTML = "";
+    var extraBar = el("movies-sort-bar");
+    if (extraBar && extraBar.parentNode) extraBar.parentNode.removeChild(extraBar);
+
+    var rows = applySortAndFilter(rawRows || []);
+    var mode = effMode();
+    renderMoviesViewIcons(mode);
+    if (el("results-toolbar")) el("results-toolbar").classList.toggle("visible", (rawRows || []).length > 0);
+    if (el("results-count")) {
+      var countText = rows.length ? ("Результатов: " + (categoryFilter ? rows.length : (total || rows.length))) : "";
+      el("results-count").textContent = countText;
+    }
+    if (!rows.length) return;
+
+    var container = document.createElement("div");
+    container.className = mode === "cards" ? "kp-cards-grid" : "";
+    var tbody = null;
+    if (mode === "list") {
+      var table = document.createElement("table");
+      table.className = "kp-table";
+      table.innerHTML =
+        "<thead><tr>" +
+        "<th>Постер</th>" +
+        "<th style='text-align:left'>Название</th>" +
+        "<th><button type='button' data-sort='year' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + headerLabel("year") + "</button></th>" +
+        "<th><button type='button' data-sort='category' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + headerLabel("category") + "</button></th>" +
+        "<th><button type='button' data-sort='rating' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + headerLabel("rating") + "</button></th>" +
+        "<th>Действия</th>" +
+        "</tr></thead>";
+      table.querySelectorAll("thead button[data-sort]").forEach(function (thBtn) {
+        thBtn.addEventListener("click", function () { cycleHeader(thBtn.getAttribute("data-sort")); });
+      });
+      tbody = document.createElement("tbody");
+      table.appendChild(tbody);
+      container.appendChild(table);
+    }
+
+    rows.forEach(function (item, idx) {
+      var numText = (idx + 1) + ".";
+      var watch = document.createElement("a");
+      watch.className = "watch-btn";
+      watch.href = item.url;
+      watch.target = "_blank";
+      watch.rel = "noopener noreferrer";
+      watch.textContent = "Смотреть";
+
+      var infoBtn = document.createElement("button");
+      infoBtn.type = "button";
+      infoBtn.className = "info-btn";
+      infoBtn.textContent = "i";
+      infoBtn.title = "Информация";
+      infoBtn.addEventListener("click", function () { openInfo(item); });
+
+      var act = document.createElement("div");
+      act.className = "kp-card-actions";
+      act.appendChild(watch);
+
+      if (!isCol) {
+        var addBtn = document.createElement("button");
+        addBtn.type = "button";
+        addBtn.className = "col-btn";
+        addBtn.title = "Добавить в коллекцию";
+        addBtn.textContent = "+ В коллекцию";
+        addBtn.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(addBtn, item); });
+        act.appendChild(addBtn);
+      } else {
+        var mainRow = document.createElement("div");
+        mainRow.className = "card-main-row";
+        var rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "rm-btn";
+        rm.textContent = "Убрать";
+        rm.addEventListener("click", function () { removeFromCol(idx); });
+        mainRow.appendChild(watch);
+        mainRow.appendChild(rm);
+
+        var moves = document.createElement("div");
+        moves.className = "reorder-bar";
+        var dirs = mode === "cards"
+          ? [["←", idx - 1], ["↑", idx - 4], ["↓", idx + 4], ["→", idx + 1]]
+          : [["↑", idx - 1], ["↓", idx + 1]];
+        dirs.forEach(function (pair) {
+          var mb = document.createElement("button");
+          mb.type = "button";
+          mb.className = "move-btn";
+          mb.textContent = pair[0];
+          mb.disabled = pair[1] < 0 || pair[1] >= rows.length;
+          mb.addEventListener("click", function () { moveInCol(idx, pair[1]); });
+          moves.appendChild(mb);
+        });
+        act.innerHTML = "";
+        act.appendChild(mainRow);
+        act.appendChild(moves);
+      }
+
+      if (mode === "cards") {
+        var card = document.createElement("div");
+        card.className = "kp-card";
+        card.innerHTML =
+          '<div class="kp-card-top"><div class="kp-card-top-left"><span class="index-num">' + numText + '</span></div><span class="cat-badge">' + item.category + '</span></div>' +
+          '<div class="kp-card-title">' + item.title + '</div>' +
+          '<div class="kp-card-poster-wrap">' + (item.poster ? '<img class="kp-card-poster" src="' + item.poster + '" alt="">' : '') + '</div>' +
+          '<div style="color:#94a3b8;font-size:14px;">' + item.year + (item.rating ? " • ★ " + item.rating : "") + "</div>";
+        card.querySelector(".kp-card-top-left").appendChild(infoBtn);
+        card.appendChild(act);
+        if (isCol && !sortKey && !categoryFilter) attachDragHandlers(card, idx);
+        container.appendChild(card);
+      } else {
+        var tr = document.createElement("tr");
+        tr.innerHTML =
+          '<td><div class="poster-cell-wrap"><div class="index-stack"><span class="index-num">' + numText + '</span></div>' + (item.poster ? '<img class="poster-img" src="' + item.poster + '" alt="">' : '<div class="poster-empty">—</div>') + '</div></td>' +
+          '<td class="title-cell">' + item.title + '</td>' +
+          '<td style="text-align:center">' + item.year + '</td>' +
+          '<td style="text-align:center"><span class="cat-badge">' + item.category + '</span></td>' +
+          '<td style="text-align:center">' + (item.rating ? "★ " + item.rating : "—") + '</td>' +
+          '<td></td>';
+        tr.firstChild.firstChild.firstChild.appendChild(infoBtn);
+        var mobileActions = document.createElement("span");
+        mobileActions.className = "mobile-row-actions";
+        mobileActions.appendChild(act.cloneNode(true));
+        mobileActions.appendChild(infoBtn.cloneNode(true));
+        var clonedWatch = mobileActions.querySelector(".watch-btn");
+        var clonedCol = mobileActions.querySelector(".col-btn");
+        var clonedRm = mobileActions.querySelector(".rm-btn");
+        var clonedInfo = mobileActions.querySelector(".info-btn");
+        if (clonedCol) clonedCol.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(clonedCol, item); });
+        if (clonedRm) clonedRm.addEventListener("click", function () { removeFromCol(idx); });
+        if (clonedInfo) clonedInfo.addEventListener("click", function () { openInfo(item); });
+        if (clonedWatch) { clonedWatch.href = item.url; clonedWatch.target = "_blank"; clonedWatch.rel = "noopener noreferrer"; }
+        tr.cells[1].appendChild(mobileActions);
+        tr.lastChild.appendChild(act);
+        if (isCol && !sortKey && !categoryFilter) attachDragHandlers(tr, idx);
+        tbody.appendChild(tr);
+      }
+    });
+    out.appendChild(container);
+  }
+
+  function fetchFeed(page, append) {
+    if (isLoading) return;
+    isLoading = true;
+    if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("Загрузка...", "", 0);
+    var url = "";
+    if (feedMode === "premieres") {
+      var d = new Date();
+      d.setMonth(d.getMonth() - premieresOffset);
+      url = endpoints.premieres + "?year=" + d.getFullYear() + "&month=" + MONTHS_RU[d.getMonth()];
+    } else if (feedMode === "popular") {
+      url = endpoints.collections + "?type=TOP_POPULAR_ALL&page=" + (popularPage + page - 1);
+    } else {
+      url = endpoints.search + "?keyword=" + encodeURIComponent(lastQuery) + "&page=" + page;
+    }
+
+    apiGet(url, function (data) {
+      isLoading = false;
+      if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("", "", 0);
+      var mapped = ((data && (data.items || data.films)) || []).map(mapRecord).filter(Boolean);
+      currentPage = page;
+      totalPages = feedMode === "premieres" ? 1 : (data.pagesCount || data.totalPages || 1);
+      lastTotal = data.searchFilmsCountResult || data.total || mapped.length;
+      activeView = "search";
+      categoryFilter = "";
+      sortKey = "";
+      sortDir = "";
+      lastRows = append ? lastRows.concat(mapped) : mapped;
+      renderRows(lastRows, false, lastTotal);
+    }, function (err) {
+      isLoading = false;
+      var base = fallbackRows.map(mapRecord).filter(Boolean);
+      if (base.length) {
+        lastRows = base;
+        renderRows(lastRows, false, base.length);
+      }
+      if (window.TVApp && window.TVApp.setStatus) {
+        window.TVApp.setStatus("API недоступен (" + err.message + "), показан локальный каталог.", "error", 4500);
+      }
+    }, 0);
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    loadCatalogFallback();
+    renderMoviesViewIcons(viewMode);
+    restoreSavedCollectionOnBoot();
+
+    if (window.TVApp && typeof window.TVApp.onProfileChange === "function") {
+      window.TVApp.onProfileChange(function (p) {
+        viewMode = p.viewMode || "list";
+        renderMoviesViewIcons(viewMode);
+        syncCollectionsUi();
+        if (activeView !== "search") {
+          var col = findCol(activeView);
+          if (col) renderRows(col.items || [], true, (col.items || []).length);
+        } else {
+          restoreSavedCollectionOnBoot();
+        }
+      });
+    }
+
+    el("go").addEventListener("click", function () {
+      var q = (el("q").value || "").trim();
+      if (!q) {
+        if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("Введите запрос.", "error", 2500);
+        return;
+      }
+      feedMode = "search";
+      lastQuery = q;
+      fetchFeed(1, false);
+    });
+
+    el("q").addEventListener("keydown", function (ev) { if (ev.key === "Enter") el("go").click(); });
+    el("q").addEventListener("input", function () { el("clear-q").classList.toggle("visible", Boolean(el("q").value)); });
+    el("clear-q").addEventListener("click", function () { el("q").value = ""; el("clear-q").classList.remove("visible"); });
+
+    el("new-releases-btn").addEventListener("click", function () {
+      feedMode = "premieres";
+      premieresOffset = (premieresOffset + 1) % 3;
+      fetchFeed(1, false);
+    });
+
+    el("popular-btn").addEventListener("click", function () {
+      feedMode = "popular";
+      popularPage = (popularPage % 5) + 1;
+      fetchFeed(1, false);
+    });
+
+    el("view-list-btn").addEventListener("click", function () {
+      viewMode = "list";
+      renderMoviesViewIcons(viewMode);
+      renderRows(activeView === "search" ? lastRows : (findCol(activeView).items || []), activeView !== "search", lastTotal);
+    });
+
+    el("view-cards-btn").addEventListener("click", function () {
+      viewMode = "cards";
+      renderMoviesViewIcons(viewMode);
+      renderRows(activeView === "search" ? lastRows : (findCol(activeView).items || []), activeView !== "search", lastTotal);
+    });
+
+    el("col-trigger").addEventListener("click", function (ev) { ev.stopPropagation(); toggleColDropdown(); });
+    el("new-col-btn").addEventListener("click", function () { el("new-col-wrap").classList.toggle("open"); });
+
+    el("create-col-confirm").addEventListener("click", function () {
+      var name = (el("new-col-name").value || "").trim();
+      if (!name) return;
+      var p = getProfileSafe();
+      var cols = (p.collections || []).slice();
+      var id = "col_" + Date.now();
+      cols.push({ id: id, name: name, items: [] });
+      el("new-col-name").value = "";
+      el("new-col-wrap").classList.remove("open");
+      saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: id });
+      openCollection(id);
+    });
+
+    el("del-col-btn").addEventListener("click", function () {
+      var p = getProfileSafe();
+      var cols = (p.collections || []).filter(function (c) { return c.id !== activeView; });
+      activeView = "search";
+      categoryFilter = "";
+      sortKey = "";
+      sortDir = "";
+      saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: "" });
+      if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
+        window.TVApp.saveLastState({ tab: "movies", collectionId: "" });
+      }
+      syncCollectionsUi();
+      renderRows(lastRows, false, lastTotal);
+    });
+
+    el("back-search-btn").addEventListener("click", function () {
+      activeView = "search";
+      categoryFilter = "";
+      sortKey = "";
+      sortDir = "";
+      saveProfileSafe({ collections: getCollections(), viewMode: viewMode, lastCollectionId: "" });
+      if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
+        window.TVApp.saveLastState({ tab: "movies", collectionId: "" });
+      }
+      syncCollectionsUi();
+      renderRows(lastRows, false, lastTotal);
+    });
+
+    el("info-modal-close").addEventListener("click", function () {
+      el("info-modal-backdrop").classList.remove("open");
+      closeColDropdown();
+    });
+
+    window.addEventListener("wheel", function (ev) {
+      var list = el("col-list");
+      var isListOpen = Boolean(list && list.classList.contains("open"));
+      if (!isListOpen && !pickerEl) return;
+      if (isListOpen && list.contains(ev.target)) return;
+      ev.preventDefault();
+    }, { passive: false });
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        el("info-modal-backdrop").classList.remove("open");
+        if (window.MaxTVAuth && typeof window.MaxTVAuth.closeModal === "function") window.MaxTVAuth.closeModal();
+        closeColDropdown();
+        closePicker();
+      }
+    });
+
+    document.addEventListener("click", function (ev) {
+      if (!el("col-dropdown").contains(ev.target)) closeColDropdown();
+      if (pickerEl && !pickerEl.contains(ev.target) && !ev.target.classList.contains("col-btn")) closePicker();
+    });
+
+    window.addEventListener("resize", function () {
+      if (activeView !== "search") {
+        var col = findCol(activeView);
+        if (col) renderRows(col.items || [], true, (col.items || []).length);
+      } else if (lastRows.length) {
+        renderRows(lastRows, false, lastTotal);
+      }
+    });
+  });
+})();
