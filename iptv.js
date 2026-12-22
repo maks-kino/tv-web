@@ -13,10 +13,8 @@
   let viewMode = "list";
   let channelSearchQuery = "";
   let hls = null;
-  let fallbackTried = false;
-  let nativeTried = false;
+  let hlsFallbackTried = false;
   let mediaRecoverTried = false;
-  let mobileStallTimer = null;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
   let errorSeq = 0;
@@ -50,7 +48,10 @@
   const osdSub = document.getElementById("osdSub");
   const videoEl = document.getElementById("videoEl");
 
-  function ensureErrorStacks() {
+  function ensureErrorStack() {
+    const oldPlayerStack = document.getElementById("iptvPlayerErrorStack");
+    if (oldPlayerStack) oldPlayerStack.remove();
+
     let pageStack = document.getElementById("iptvPageErrorStack");
     if (!pageStack) {
       const banner = document.getElementById("statusBanner");
@@ -67,49 +68,29 @@
         document.body.prepend(pageStack);
       }
     }
-
-    let playerStack = document.getElementById("iptvPlayerErrorStack");
-    if (!playerStack && playerStage) {
-      playerStack = document.createElement("div");
-      playerStack.id = "iptvPlayerErrorStack";
-      playerStack.style.cssText =
-        "display:none;position:absolute;left:8px;right:52px;bottom:8px;z-index:520;" +
-        "padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.88);" +
-        "border:1px solid rgba(248,113,113,0.7);color:#fecaca;font-size:11px;" +
-        "line-height:1.35;max-height:96px;overflow-y:auto;pointer-events:auto;" +
-        "font-family:Consolas,monospace;white-space:pre-wrap;word-break:break-word;";
-      playerStage.appendChild(playerStack);
-    }
-
-    return { pageStack, playerStack };
+    return pageStack;
   }
 
   function pushPersistentLog(msg, kind) {
-    const { pageStack, playerStack } = ensureErrorStacks();
+    const pageStack = ensureErrorStack();
     const now = new Date();
     const ts = now.toTimeString().slice(0, 8);
     const prefix = kind === "ok" ? "OK" : kind === "error" ? "ERR" : "INF";
     const line = `#${++errorSeq} [${ts}] [${prefix}] ${msg}`;
 
-    for (const box of [pageStack, playerStack]) {
-      if (!box) continue;
-      box.style.display = "block";
-      const row = document.createElement("div");
-      row.textContent = line;
-      if (kind === "ok") row.style.color = "#86efac";
-      else if (kind === "info") row.style.color = "#fde68a";
-      box.appendChild(row);
-      box.scrollTop = box.scrollHeight;
-    }
+    pageStack.style.display = "block";
+    const row = document.createElement("div");
+    row.textContent = line;
+    if (kind === "ok") row.style.color = "#86efac";
+    else if (kind === "info") row.style.color = "#fde68a";
+    pageStack.appendChild(row);
+    pageStack.scrollTop = pageStack.scrollHeight;
   }
 
   function clearPersistentLog() {
-    const { pageStack, playerStack } = ensureErrorStacks();
-    for (const box of [pageStack, playerStack]) {
-      if (!box) continue;
-      box.innerHTML = "";
-      box.style.display = "none";
-    }
+    const pageStack = ensureErrorStack();
+    pageStack.innerHTML = "";
+    pageStack.style.display = "none";
   }
 
   function setStatus(msg, kind, timeoutMs) {
@@ -141,13 +122,6 @@
 
   function isHttpsPage() {
     return typeof location !== "undefined" && location.protocol === "https:";
-  }
-
-  function clearMobileStallTimer() {
-    if (mobileStallTimer) {
-      clearTimeout(mobileStallTimer);
-      mobileStallTimer = null;
-    }
   }
 
   function isAlreadyProxied(url) {
@@ -597,7 +571,6 @@
   }
 
   function destroyPlayer() {
-    clearMobileStallTimer();
     if (hls) {
       try { hls.destroy(); } catch (_) {}
       hls = null;
@@ -643,49 +616,20 @@
   }
 
   function startNativeHls(token, url, chName) {
-    if (!videoEl || !url || nativeTried) return false;
-    nativeTried = true;
+    if (!videoEl || !url) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
+    streamStartedAt = Date.now();
     pushPersistentLog(`Native HLS -> ${url}`, "info");
     videoEl.src = url;
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
-      clearMobileStallTimer();
       playWhenReady();
     }, { once: true });
     playWhenReady();
     return true;
   }
 
-  function runFastFallback(token, chName, originalUrl, proxyUsed, reasonText) {
-    if (fallbackTried || token !== activeStreamToken) return false;
-    fallbackTried = true;
-    if (proxyUsed) blockedProxies.add(proxyUsed);
-
-    const httpsUrl = originalUrl.replace(/^http:\/\//i, "https://");
-    const targetUrl = isHttpsPage() ? httpsUrl : originalUrl;
-
-    setStatus(`«${chName}»: ${reasonText} -> пробуем ${targetUrl}`, "error", 60000);
-    if (window.Hls && window.Hls.isSupported()) {
-      return startHlsStream(token, targetUrl, chName, originalUrl, "");
-    }
-    if (videoEl && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
-      return startNativeHls(token, targetUrl, chName);
-    }
-    return false;
-  }
-
-  function armFastStallWatchdog(token, chName, originalUrl, proxyUsed) {
-    clearMobileStallTimer();
-    if (!isMobileDevice() || !videoEl || !proxyUsed) return;
-    mobileStallTimer = setTimeout(() => {
-      if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
-      if (videoEl.readyState >= 2 && !videoEl.paused) return;
-      runFastFallback(token, chName, originalUrl, proxyUsed, "прокси не ответил за 2.5 с");
-    }, 2500);
-  }
-
-  function startHlsStream(token, url, chName, originalUrl, proxyUsed) {
+  function startHlsStream(token, url, chName) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
@@ -697,7 +641,7 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 10 : 30,
-      manifestLoadingTimeOut: mobile ? 3500 : 10000,
+      manifestLoadingTimeOut: mobile ? 4000 : 10000,
       manifestLoadingMaxRetry: 0,
       fragLoadingTimeOut: mobile ? 6500 : 12000,
       fragLoadingMaxRetry: mobile ? 1 : 3,
@@ -707,11 +651,9 @@
 
     hls.loadSource(url);
     hls.attachMedia(videoEl);
-    armFastStallWatchdog(token, chName, originalUrl, proxyUsed);
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
-      clearMobileStallTimer();
       pushPersistentLog(`MANIFEST_PARSED (${Date.now() - streamStartedAt} мс)`, "ok");
       playWhenReady();
     });
@@ -724,7 +666,6 @@
       pushPersistentLog(`HLS ${data.type || "ERR"}: ${detail}`, data.fatal ? "error" : "info");
 
       if (!data.fatal) return;
-      clearMobileStallTimer();
 
       if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
         mediaRecoverTried = true;
@@ -732,23 +673,7 @@
         return;
       }
 
-      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && proxyUsed && runFastFallback(token, chName, originalUrl, proxyUsed, detail)) {
-        return;
-      }
-
-      const httpsUrl = originalUrl.replace(/^http:\/\//i, "https://");
-      if (!nativeTried && videoEl && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
-        try { hls.destroy(); } catch (_) {}
-        hls = null;
-        startNativeHls(token, isHttpsPage() ? httpsUrl : originalUrl, chName);
-        return;
-      }
-
-      setStatus(
-        `Фатальная ошибка «${chName}»: ${detail}. В мобильной сети блокируется workers.dev и недоступен прямой HTTPS потока — нужен другой HTTPS-прокси или ретранслятор.`,
-        "error",
-        60000
-      );
+      setStatus(`Фатальная ошибка «${chName}»: ${detail}`, "error", 60000);
       try { hls.destroy(); } catch (_) {}
       hls = null;
     });
@@ -763,8 +688,7 @@
     const ch = playQueue[playIndex];
     const token = ++activeStreamToken;
     returnChannelKey = favKey(ch);
-    fallbackTried = false;
-    nativeTried = false;
+    hlsFallbackTried = false;
     mediaRecoverTried = false;
     showOsd(ch, playIndex, len);
     destroyPlayer();
@@ -775,23 +699,25 @@
       return;
     }
 
-    const prefix = getProxyPrefix();
-    const needsProxy = /^http:\/\//i.test(url) && isHttpsPage() && !isAlreadyProxied(url) && Boolean(prefix);
-    const activeProxy = needsProxy ? prefix : "";
-    const startUrl = activeProxy ? applyProxyPrefix(activeProxy, url) : url;
+    const httpsUrl = url.replace(/^http:\/\//i, "https://");
+    const targetUrl = isHttpsPage() ? httpsUrl : url;
+    const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
 
-    if (isHlsUrl(url) && startHlsStream(token, startUrl, ch.name || "Канал", url, activeProxy)) return;
-
-    if (isHlsUrl(url) && videoEl.canPlayType("application/vnd.apple.mpegurl")) {
-      startNativeHls(token, startUrl, ch.name || "Канал");
+    if (isMobileDevice() && canNative) {
+      startNativeHls(token, targetUrl, ch.name || "Канал");
       return;
     }
 
-    videoEl.src = startUrl;
-    armFastStallWatchdog(token, ch.name || "Канал", url, activeProxy);
+    if (isHlsUrl(url) && startHlsStream(token, targetUrl, ch.name || "Канал")) return;
+
+    if (canNative) {
+      startNativeHls(token, targetUrl, ch.name || "Канал");
+      return;
+    }
+
+    videoEl.src = targetUrl;
     videoEl.addEventListener("loadedmetadata", () => {
       if (token !== activeStreamToken) return;
-      clearMobileStallTimer();
       playWhenReady();
     }, { once: true });
     playWhenReady();
@@ -799,7 +725,7 @@
 
   function openPlayer(queue, index) {
     if (!playerStage) return;
-    ensureErrorStacks();
+    ensureErrorStack();
     returnScrollY = window.scrollY || window.pageYOffset || 0;
     playQueue = queue.slice();
     isPlayerOpen = true;
@@ -844,14 +770,23 @@
 
   if (videoEl) {
     videoEl.addEventListener("playing", () => {
-      clearMobileStallTimer();
-      pushPersistentLog("VIDEO playing", "ok");
+      pushPersistentLog(`VIDEO playing (${Date.now() - streamStartedAt} мс)`, "ok");
     });
-    videoEl.addEventListener("canplay", clearMobileStallTimer);
     videoEl.addEventListener("error", () => {
       if (!isPlayerOpen || !playQueue.length || hls) return;
-      clearMobileStallTimer();
+      const ch = playQueue[playIndex] || {};
+      const url = (ch.url || "").trim();
+      const httpsUrl = url.replace(/^http:\/\//i, "https://");
+      const targetUrl = isHttpsPage() ? httpsUrl : url;
       const code = videoEl.error ? videoEl.error.code : 0;
+      pushPersistentLog(`VIDEO error code=${code}`, "error");
+
+      if (!hlsFallbackTried && isHlsUrl(url) && window.Hls && window.Hls.isSupported()) {
+        hlsFallbackTried = true;
+        startHlsStream(activeStreamToken, targetUrl, ch.name || "Канал");
+        return;
+      }
+
       let msg = `VIDEO error code=${code}.`;
       if (code === 4) msg = "Видео в поддерживаемом формате не найдено (CORS или недоступный поток).";
       else if (code === 2) msg = "Сетевая ошибка при загрузке потока.";
@@ -975,5 +910,6 @@
   }
 
   window.MaxTV.reloadUserState = loadUserState;
+  ensureErrorStack();
   loadUserState();
 })();
