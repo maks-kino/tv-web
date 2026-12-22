@@ -13,6 +13,7 @@
   let hls = null;
   let hlsFallbackTried = false;
   let mediaRecoverTried = false;
+  let manifestRetryTried = false;
   let proxyRetryIndex = 0;
   let mobileStallTimer = null;
   let activeStreamToken = 0;
@@ -594,14 +595,13 @@
     mobileStallTimer = setTimeout(() => {
       if (token !== activeStreamToken || !isPlayerOpen || !videoEl) return;
       if (videoEl.readyState >= 2 && !videoEl.paused) return;
-      const proxies = getProxyList();
-      if (originalUrl && !isAlreadyProxied(originalUrl) && proxyRetryIndex < proxies.length) {
-        const prefix = proxies[proxyRetryIndex++];
-        setStatus(`Мобильный поток «${chName}» не стартовал — пробуем прокси #${proxyRetryIndex}...`, "info", 3500);
-        startHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
-        return;
-      }
-      setStatus(`Канал «${chName}» не открылся на телефоне (поток не начал воспроизведение).`, "error", 8000);
+      const netState = videoEl.networkState;
+      const readyState = videoEl.readyState;
+      setStatus(
+        `Канал «${chName}» не открылся на телефоне (readyState=${readyState}, netState=${netState}).`,
+        "error",
+        8000
+      );
     }, 11000);
   }
 
@@ -618,6 +618,8 @@
       lowLatencyMode: false,
       backBufferLength: mobile ? 15 : 30,
       manifestLoadingTimeOut: 12000,
+      manifestLoadingMaxRetry: mobile ? 2 : 4,
+      manifestLoadingRetryDelay: 1200,
       fragLoadingTimeOut: 15000,
       xhrSetup: function (xhr) {
         xhr.withCredentials = false;
@@ -629,6 +631,7 @@
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
+      clearMobileStallTimer();
       applyDefaultVolume();
       tryPlayPlayPromise();
     });
@@ -640,6 +643,14 @@
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        if (details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && !manifestRetryTried) {
+          manifestRetryTried = true;
+          const sep = url.includes("?") ? "&" : "?";
+          const retryUrl = `${url}${sep}_t=${Date.now()}`;
+          setStatus(`Манифест «${chName}» не ответил${code} — повтор...`, "info", 3500);
+          startHlsStream(token, retryUrl, chName, originalUrl);
+          return;
+        }
         const proxies = getProxyList();
         if (originalUrl && !isAlreadyProxied(url) && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
@@ -672,6 +683,7 @@
     returnChannelKey = favKey(ch);
     hlsFallbackTried = false;
     mediaRecoverTried = false;
+    manifestRetryTried = false;
     proxyRetryIndex = 0;
     showOsd(ch, playIndex, len);
     destroyPlayer();
