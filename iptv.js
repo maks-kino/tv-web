@@ -811,16 +811,21 @@
     const cfg = {
       enableWorker: false,
       lowLatencyMode: false,
-      backBufferLength: 10,
-      manifestLoadingTimeOut: 12000,
-      manifestLoadingMaxRetry: 2,
-      manifestLoadingRetryDelay: 500,
-      levelLoadingTimeOut: 15000,
-      levelLoadingMaxRetry: 4,
-      levelLoadingRetryDelay: 600,
-      fragLoadingTimeOut: 18000,
-      fragLoadingMaxRetry: 4,
-      fragLoadingRetryDelay: 600,
+      liveSyncDurationCount: 2,
+      liveMaxLatencyDurationCount: 5,
+      maxBufferLength: 12,
+      maxMaxBufferLength: 20,
+      backBufferLength: 8,
+      fragLoadingLoopAllowed: true,
+      manifestLoadingTimeOut: 8000,
+      manifestLoadingMaxRetry: 1,
+      manifestLoadingRetryDelay: 300,
+      levelLoadingTimeOut: 6000,
+      levelLoadingMaxRetry: 2,
+      levelLoadingRetryDelay: 300,
+      fragLoadingTimeOut: 8000,
+      fragLoadingMaxRetry: 2,
+      fragLoadingRetryDelay: 300,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
     };
     if (window.Hls.DefaultConfig && window.Hls.DefaultConfig.loader) {
@@ -854,10 +859,10 @@
       if (data.details === window.Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT || data.details === window.Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
         timeoutStreak++;
         const now = Date.now();
-        if (timeoutStreak >= 4 && now - lastReloadAt > 15000) {
+        if (timeoutStreak >= 2 && now - lastReloadAt > 6000) {
           lastReloadAt = now;
           timeoutStreak = 0;
-          pushPersistentLog("TV HLS: серия таймаутов — перезапуск загрузки потока", "info");
+          pushPersistentLog("TV HLS: быстрый прыжок на край эфира", "info");
           try {
             hls.stopLoad();
             hls.startLoad(-1);
