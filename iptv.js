@@ -201,6 +201,10 @@
     return out;
   }
 
+  function isBlockedLogoUrl(url) {
+    return /(?:^|\.)widget\.ottplayer\.tv\b/i.test(String(url || "").replace(/^https?:\/\//i, ""));
+  }
+
   function ensureChannelHeaderControls() {
     if (!channelColTitle) return;
 
@@ -506,7 +510,7 @@
       ? words.slice(0, 2).map((w) => w[0]).join("")
       : (ch.name || "TV").slice(0, 3)).toUpperCase();
     box.textContent = initials;
-    if (ch.logo) {
+    if (ch.logo && !isBlockedLogoUrl(ch.logo)) {
       const img = document.createElement("img");
       img.src = ch.logo;
       img.alt = ch.name || "";
