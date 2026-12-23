@@ -701,10 +701,10 @@
 
   class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
     load(context, config, callbacks) {
-      if (context && context.type === "fragment" && context.url && isAlreadyProxied(context.url)) {
-        const directFrag = toHttpsDirect(context.url);
-        if (directFrag && directFrag !== context.url) {
-          context.url = directFrag;
+      if (context && context.url && isAlreadyProxied(context.url) && (context.type === "fragment" || context.type === "level")) {
+        const directUrl = toHttpsDirect(context.url);
+        if (directUrl && directUrl !== context.url) {
+          context.url = directUrl;
         }
       }
       return super.load(context, config, callbacks);
@@ -717,21 +717,23 @@
     mediaRecoverTried = false;
     streamStartedAt = Date.now();
     const mobile = isMobileDevice();
-    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
+    let timeoutStreak = 0;
+    let lastReloadAt = 0;
+    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct HTTPS)" : ""} -> ${url}`, "info");
 
     const cfg = {
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 10 : 30,
-      manifestLoadingTimeOut: mobile ? 12000 : 15000,
+      manifestLoadingTimeOut: mobile ? 14000 : 16000,
       manifestLoadingMaxRetry: mobile ? 2 : 3,
       manifestLoadingRetryDelay: 600,
-      levelLoadingTimeOut: mobile ? 12000 : 15000,
-      levelLoadingMaxRetry: mobile ? 3 : 4,
-      levelLoadingRetryDelay: 600,
-      fragLoadingTimeOut: mobile ? 12000 : 15000,
-      fragLoadingMaxRetry: mobile ? 2 : 3,
-      fragLoadingRetryDelay: 500,
+      levelLoadingTimeOut: mobile ? 18000 : 18000,
+      levelLoadingMaxRetry: mobile ? 5 : 5,
+      levelLoadingRetryDelay: 700,
+      fragLoadingTimeOut: mobile ? 20000 : 20000,
+      fragLoadingMaxRetry: mobile ? 4 : 4,
+      fragLoadingRetryDelay: 600,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
     };
     if (window.Hls.DefaultConfig && window.Hls.DefaultConfig.loader) {
@@ -745,8 +747,13 @@
 
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
+      timeoutStreak = 0;
       pushPersistentLog(`MANIFEST_PARSED (${Date.now() - streamStartedAt} мс)`, "ok");
       playWhenReady();
+    });
+
+    hls.on(window.Hls.Events.FRAG_LOADED, () => {
+      timeoutStreak = 0;
     });
 
     hls.on(window.Hls.Events.ERROR, (_, data) => {
@@ -755,6 +762,20 @@
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
       const detail = `${data.details || "error"}${code} (${elapsedMs} мс, fatal=${Boolean(data.fatal)})`;
       pushPersistentLog(`HLS ${data.type || "ERR"}: ${detail}`, data.fatal ? "error" : "info");
+
+      if (data.details === window.Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT || data.details === window.Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
+        timeoutStreak++;
+        const now = Date.now();
+        if (timeoutStreak >= 4 && now - lastReloadAt > 15000) {
+          lastReloadAt = now;
+          timeoutStreak = 0;
+          pushPersistentLog("Серия таймаутов — перезапуск загрузки потока", "info");
+          try {
+            hls.stopLoad();
+            hls.startLoad(-1);
+          } catch (_) {}
+        }
+      }
 
       if (!data.fatal) return;
       clearWaitHeartbeat();
