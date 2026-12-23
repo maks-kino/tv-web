@@ -15,7 +15,7 @@
   let hlsFallbackTried = false;
   let mediaRecoverTried = false;
   let workerProxyTried = false;
-  let directFallbackTried = false;
+  let directBypassTried = false;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
   let waitHeartbeatTimer = null;
@@ -163,6 +163,26 @@
 
   function isAlreadyProxied(url) {
     return /workers\.dev\/\?url=/i.test(url || "") || /[?&]url=/i.test(url || "");
+  }
+
+  function unwrapProxiedUrl(url) {
+    if (!url) return "";
+    try {
+      const parsed = new URL(url);
+      const inner = parsed.searchParams.get("url");
+      if (inner) return decodeURIComponent(inner);
+    } catch (_) {}
+    const m = String(url).match(/[?&]url=([^&]+)/i);
+    if (m) {
+      try { return decodeURIComponent(m[1]); } catch (_) {}
+    }
+    return url;
+  }
+
+  function toHttpsDirect(url) {
+    const raw = unwrapProxiedUrl(url);
+    if (!raw) return "";
+    return isHttpsPage() ? raw.replace(/^http:\/\//i, "https://") : raw;
   }
 
   function ensureChannelHeaderControls() {
@@ -657,7 +677,9 @@
     const p = videoEl.play();
     if (p && typeof p.catch === "function") {
       p.catch((err) => {
-        if (err && err.name) pushPersistentLog(`play() reject: ${err.name} ${err.message || ""}`, "info");
+        if (err && err.name && err.name !== "AbortError") {
+          pushPersistentLog(`play() reject: ${err.name} ${err.message || ""}`, "info");
+        }
       });
     }
   }
@@ -678,29 +700,45 @@
     return true;
   }
 
+  class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
+    load(context, config, callbacks) {
+      if (context && context.type === "fragment" && context.url && isAlreadyProxied(context.url)) {
+        const directFrag = toHttpsDirect(context.url);
+        if (directFrag && directFrag !== context.url) {
+          context.url = directFrag;
+        }
+      }
+      return super.load(context, config, callbacks);
+    }
+  }
+
   function startHlsStream(token, url, chName, rawUrl, viaWorker) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
     streamStartedAt = Date.now();
     const mobile = isMobileDevice();
-    pushPersistentLog(`HLS load${viaWorker ? " (worker)" : ""} -> ${url}`, "info");
+    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
 
-    hls = new window.Hls({
+    const cfg = {
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 10 : 30,
-      manifestLoadingTimeOut: mobile ? 4000 : 15000,
+      manifestLoadingTimeOut: mobile ? 4000 : 12000,
       manifestLoadingMaxRetry: mobile ? 0 : 1,
-      manifestLoadingRetryDelay: 700,
-      levelLoadingTimeOut: mobile ? 6500 : 20000,
+      manifestLoadingRetryDelay: 500,
+      levelLoadingTimeOut: mobile ? 6500 : 12000,
       levelLoadingMaxRetry: mobile ? 1 : 2,
-      fragLoadingTimeOut: mobile ? 6500 : 20000,
-      fragLoadingMaxRetry: mobile ? 1 : 3,
-      fragLoadingRetryDelay: mobile ? 400 : 800,
+      fragLoadingTimeOut: mobile ? 8000 : 15000,
+      fragLoadingMaxRetry: mobile ? 1 : 2,
+      fragLoadingRetryDelay: 400,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
-    });
+    };
+    if (window.Hls.DefaultConfig && window.Hls.DefaultConfig.loader) {
+      cfg.loader = DirectSegmentLoader;
+    }
 
+    hls = new window.Hls(cfg);
     hls.loadSource(url);
     hls.attachMedia(videoEl);
     armWaitHeartbeat(token);
@@ -727,36 +765,20 @@
         return;
       }
 
-      if (
-        !mobile &&
-        viaWorker &&
-        !directFallbackTried &&
-        rawUrl &&
-        (data.details === "manifestLoadTimeOut" || data.details === "manifestLoadError" || data.details === "levelLoadTimeOut" || data.details === "fragLoadTimeOut")
-      ) {
-        directFallbackTried = true;
-        const prefix = getProxyPrefix();
-        if (prefix) blockedProxies.add(prefix);
-        const directTarget = isHttpsPage() ? rawUrl.replace(/^http:\/\//i, "https://") : rawUrl;
-        pushPersistentLog(`Воркер не отдал поток, откат напрямую -> ${directTarget}`, "info");
-        startHlsStream(token, directTarget, chName, rawUrl, false);
+      const directHttps = toHttpsDirect(rawUrl || url);
+      if (!directBypassTried && directHttps && directHttps !== url) {
+        directBypassTried = true;
+        pushPersistentLog(`Прямой HTTPS манифест -> ${directHttps}`, "info");
+        startHlsStream(token, directHttps, chName, rawUrl, false);
         return;
       }
 
-      const canRetryWorker =
-        !mobile &&
-        isHttpsPage() &&
-        !workerProxyTried &&
-        rawUrl &&
-        !isAlreadyProxied(url) &&
-        (data.type === window.Hls.ErrorTypes.NETWORK_ERROR || data.details === "manifestLoadError");
-
-      if (canRetryWorker) {
+      if (isHttpsPage() && !workerProxyTried && rawUrl && !viaWorker) {
         const prefix = getProxyPrefix();
         const proxiedUrl = applyProxyPrefix(prefix, rawUrl);
         if (proxiedUrl && proxiedUrl !== url) {
           workerProxyTried = true;
-          pushPersistentLog(`Повтор через воркер -> ${proxiedUrl}`, "info");
+          pushPersistentLog(`Повтор манифеста через воркер -> ${proxiedUrl}`, "info");
           startHlsStream(token, proxiedUrl, chName, rawUrl, true);
           return;
         }
@@ -780,7 +802,7 @@
     hlsFallbackTried = false;
     mediaRecoverTried = false;
     workerProxyTried = false;
-    directFallbackTried = false;
+    directBypassTried = false;
     showOsd(ch, playIndex, len);
     destroyPlayer();
 
@@ -790,8 +812,7 @@
       return;
     }
 
-    const httpsUrl = url.replace(/^http:\/\//i, "https://");
-    const targetUrl = isHttpsPage() ? httpsUrl : url;
+    const targetUrl = toHttpsDirect(url);
     const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
 
     if (isMobileDevice() && canNative) {
@@ -800,8 +821,7 @@
     }
 
     if (isHlsUrl(url)) {
-      const mobile = isMobileDevice();
-      const prefix = (!mobile && isHttpsPage()) ? getProxyPrefix() : "";
+      const prefix = isHttpsPage() ? getProxyPrefix() : "";
       const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
       const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
       if (useWorkerNow) workerProxyTried = true;
@@ -883,14 +903,13 @@
       clearWaitHeartbeat();
       const ch = playQueue[playIndex] || {};
       const url = (ch.url || "").trim();
-      const httpsUrl = url.replace(/^http:\/\//i, "https://");
-      const targetUrl = isHttpsPage() ? httpsUrl : url;
+      const targetUrl = toHttpsDirect(url);
       const code = videoEl.error ? videoEl.error.code : 0;
       pushPersistentLog(`VIDEO error code=${code}`, "error");
 
       if (!hlsFallbackTried && isHlsUrl(url) && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
-        const prefix = (!isMobileDevice() && isHttpsPage()) ? getProxyPrefix() : "";
+        const prefix = isHttpsPage() ? getProxyPrefix() : "";
         const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
         const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
         if (useWorkerNow) workerProxyTried = true;
