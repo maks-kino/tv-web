@@ -701,10 +701,10 @@
 
   class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
     load(context, config, callbacks) {
-      if (context && context.url && isAlreadyProxied(context.url) && (context.type === "fragment" || context.type === "level")) {
-        const directUrl = toHttpsDirect(context.url);
-        if (directUrl && directUrl !== context.url) {
-          context.url = directUrl;
+      if (context && context.type === "fragment" && context.url && isAlreadyProxied(context.url)) {
+        const directFrag = toHttpsDirect(context.url);
+        if (directFrag && directFrag !== context.url) {
+          context.url = directFrag;
         }
       }
       return super.load(context, config, callbacks);
@@ -715,11 +715,12 @@
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
+    let levelRecoverTried = false;
     streamStartedAt = Date.now();
     const mobile = isMobileDevice();
     let timeoutStreak = 0;
     let lastReloadAt = 0;
-    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct HTTPS)" : ""} -> ${url}`, "info");
+    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
 
     const cfg = {
       enableWorker: !mobile,
@@ -748,6 +749,7 @@
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token !== activeStreamToken) return;
       timeoutStreak = 0;
+      levelRecoverTried = false;
       pushPersistentLog(`MANIFEST_PARSED (${Date.now() - streamStartedAt} мс)`, "ok");
       playWhenReady();
     });
@@ -784,6 +786,17 @@
         mediaRecoverTried = true;
         try { hls.recoverMediaError(); } catch (_) {}
         return;
+      }
+
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && !levelRecoverTried) {
+        levelRecoverTried = true;
+        pushPersistentLog("Сетевой сбой уровня — мягкий перезапуск загрузки", "info");
+        try {
+          hls.stopLoad();
+          hls.startLoad(-1);
+          armWaitHeartbeat(token);
+          return;
+        } catch (_) {}
       }
 
       if (isHttpsPage() && !workerProxyTried && rawUrl && !viaWorker) {
