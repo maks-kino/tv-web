@@ -169,10 +169,6 @@
     return "pc";
   }
 
-  function isMobileDevice() {
-    return detectPlaybackPlatform() === "mobile";
-  }
-
   function isHttpsPage() {
     return typeof location !== "undefined" && location.protocol === "https:";
   }
@@ -195,10 +191,14 @@
     return url;
   }
 
-  function toHttpsDirect(url) {
+  function toDirectHttpsManifestUrl(url) {
     const raw = unwrapProxiedUrl(url);
     if (!raw) return "";
-    return isHttpsPage() ? raw.replace(/^http:\/\//i, "https://") : raw;
+    if (!isHttpsPage()) return raw;
+    let out = raw.replace(/^http:\/\//i, "https://");
+    out = out.replace(/^https:\/\/ottlinks\.club(\/|$)/i, "https://x7.cdntv.online$1");
+    out = out.replace(/^https:\/\/x\d+\.cdntv\.online(\/|$)/i, "https://x7.cdntv.online$1");
+    return out;
   }
 
   function ensureChannelHeaderControls() {
@@ -730,10 +730,10 @@
 
   class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
     load(context, config, callbacks) {
-      if (context && context.type === "fragment" && context.url && isAlreadyProxied(context.url)) {
-        const directFrag = unwrapProxiedUrl(context.url);
-        if (directFrag && directFrag !== context.url) {
-          context.url = directFrag;
+      if (context && context.url) {
+        const normalized = toDirectHttpsManifestUrl(context.url);
+        if (normalized && normalized !== context.url) {
+          context.url = normalized;
         }
       }
       return super.load(context, config, callbacks);
@@ -806,7 +806,7 @@
     streamStartedAt = Date.now();
     let timeoutStreak = 0;
     let lastReloadAt = 0;
-    pushPersistentLog(`TV HLS${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
+    pushPersistentLog(`TV HLS${viaWorker ? " (worker fallback)" : " (direct HTTPS)"} -> ${url}`, "info");
 
     const cfg = {
       enableWorker: false,
@@ -895,7 +895,7 @@
         const proxiedUrl = applyProxyPrefix(prefix, rawUrl);
         if (proxiedUrl && proxiedUrl !== url) {
           workerProxyTried = true;
-          pushPersistentLog(`TV HLS: повтор манифеста через воркер -> ${proxiedUrl}`, "info");
+          pushPersistentLog(`TV HLS: фолбэк манифеста через воркер -> ${proxiedUrl}`, "info");
           startTvHlsStream(token, proxiedUrl, chName, rawUrl, true);
           return;
         }
@@ -933,17 +933,13 @@
     const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
 
     if (platform === "mobile") {
-      const targetUrl = toHttpsDirect(url);
+      const targetUrl = toDirectHttpsManifestUrl(url);
       if (canNative) {
         startMobileHls(token, targetUrl);
         return;
       }
       if (isHlsUrl(url)) {
-        const prefix = isHttpsPage() ? getProxyPrefix() : "";
-        const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
-        const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
-        if (useWorkerNow) workerProxyTried = true;
-        if (startTvHlsStream(token, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow)) return;
+        if (startTvHlsStream(token, targetUrl, ch.name || "Канал", url, false)) return;
       }
       videoEl.preload = "auto";
       videoEl.src = targetUrl;
@@ -958,13 +954,9 @@
     }
 
     if (platform === "tv") {
-      const targetUrl = toHttpsDirect(url);
+      const targetUrl = toDirectHttpsManifestUrl(url);
       if (isHlsUrl(url)) {
-        const prefix = isHttpsPage() ? getProxyPrefix() : "";
-        const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
-        const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
-        if (useWorkerNow) workerProxyTried = true;
-        if (startTvHlsStream(token, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow)) return;
+        if (startTvHlsStream(token, targetUrl, ch.name || "Канал", url, false)) return;
       }
       if (canNative) {
         startMobileHls(token, targetUrl);
@@ -1067,7 +1059,7 @@
       clearWaitHeartbeat();
       const ch = playQueue[playIndex] || {};
       const url = (ch.url || "").trim();
-      const targetUrl = toHttpsDirect(url);
+      const targetUrl = toDirectHttpsManifestUrl(url);
       const code = videoEl.error ? videoEl.error.code : 0;
       pushPersistentLog(`VIDEO error code=${code}`, "error");
 
@@ -1078,11 +1070,7 @@
           startPcHlsStream(activeStreamToken, url, ch.name || "Канал", url, false);
           return;
         }
-        const prefix = isHttpsPage() ? getProxyPrefix() : "";
-        const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
-        const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
-        if (useWorkerNow) workerProxyTried = true;
-        startTvHlsStream(activeStreamToken, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow);
+        startTvHlsStream(activeStreamToken, targetUrl, ch.name || "Канал", url, false);
         return;
       }
 
