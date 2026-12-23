@@ -2,15 +2,7 @@
   "use strict";
 
   var cfg = window.TV_CONFIG || {};
-  var FIREBASE_CONFIG = cfg.firebase || {
-    apiKey: "AIzaSyAOQMDfsJm__BVXjEz97GHcflWPkL_fj6M",
-    authDomain: "kinopoisk-tv-sync.firebaseapp.com",
-    projectId: "kinopoisk-tv-sync",
-    storageBucket: "kinopoisk-tv-sync.firebasestorage.app",
-    messagingSenderId: "1046451525274",
-    appId: "1:1046451525274:web:f4cd1336adfde74cc13123",
-    measurementId: "G-6M7C4895XL"
-  };
+  var FIREBASE_CONFIG = cfg.firebase || null;
 
   var STORAGE_LOCAL_USERS = "maxtv_local_users_v1";
   var STORAGE_LOCAL_LOGIN = "maxtv_local_login_v1";
@@ -21,6 +13,7 @@
   var localLogin = "";
   var listeners = [];
   var modalMode = "login";
+  var lastTriggerEl = null;
 
   try {
     localLogin = String(localStorage.getItem(STORAGE_LOCAL_LOGIN) || "").trim();
@@ -137,8 +130,9 @@
     errEl.classList.remove("hidden");
   }
 
-  function openAuthModal(mode) {
+  function openAuthModal(mode, triggerEl) {
     modalMode = mode === "register" ? "register" : "login";
+    lastTriggerEl = triggerEl || document.activeElement;
     var backdrop = el("auth-modal-backdrop");
     var title = el("auth-modal-title");
     var submit = el("auth-modal-submit");
@@ -162,11 +156,19 @@
 
   function closeAuthModal() {
     var backdrop = el("auth-modal-backdrop");
+    var active = document.activeElement;
+    if (backdrop && active && backdrop.contains(active) && typeof active.blur === "function") {
+      active.blur();
+    }
     if (backdrop) {
       backdrop.classList.remove("open");
       backdrop.setAttribute("aria-hidden", "true");
     }
     showModalError("");
+    if (lastTriggerEl && typeof lastTriggerEl.focus === "function") {
+      try { lastTriggerEl.focus({ preventScroll: true }); } catch (e) {}
+    }
+    lastTriggerEl = null;
   }
 
   function syncFirebaseAuth(login, pass, isRegister) {
@@ -323,9 +325,10 @@
 
   function initFirebase() {
     try {
-      if (window.firebase && FIREBASE_CONFIG && hasText(FIREBASE_CONFIG.apiKey)) {
+      var fbCfg = (window.TV_CONFIG && window.TV_CONFIG.firebase) || FIREBASE_CONFIG;
+      if (window.firebase && fbCfg && hasText(fbCfg.apiKey)) {
         if (!window.firebase.apps || !window.firebase.apps.length) {
-          window.firebase.initializeApp(FIREBASE_CONFIG);
+          window.firebase.initializeApp(fbCfg);
         }
         fbAuth = window.firebase.auth();
         fbDb = window.firebase.firestore();
@@ -359,10 +362,10 @@
 
   function bindAuthEvents() {
     var loginBtn = el("auth-login-btn");
-    if (loginBtn) loginBtn.addEventListener("click", function () { openAuthModal("login"); });
+    if (loginBtn) loginBtn.addEventListener("click", function () { openAuthModal("login", loginBtn); });
 
     var regBtn = el("auth-register-btn");
-    if (regBtn) regBtn.addEventListener("click", function () { openAuthModal("register"); });
+    if (regBtn) regBtn.addEventListener("click", function () { openAuthModal("register", regBtn); });
 
     var logoutBtn = el("auth-logout-btn");
     if (logoutBtn) logoutBtn.addEventListener("click", handleLogout);

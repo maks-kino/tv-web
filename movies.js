@@ -43,6 +43,19 @@
   }
   function effMode() { return isMobile() ? "list" : viewMode; }
 
+  function escapeHtml(v) {
+    return String(v || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function safeUrl(v) {
+    var s = String(v || "").trim();
+    return /^https?:\/\//i.test(s) ? s : "";
+  }
+
   function renderMoviesViewIcons(activeMode) {
     var btnList = el("view-list-btn");
     var btnCards = el("view-cards-btn");
@@ -421,11 +434,12 @@
   }
 
   function renderInfoModal(item, seasonsInfo) {
-    el("info-modal-title").textContent = item.title;
+    el("info-modal-title").textContent = item.title || "";
     el("info-modal-sub").textContent = item.subtitle || "";
     var poster = el("info-modal-poster");
-    poster.src = item.poster || "";
-    poster.style.display = item.poster ? "block" : "none";
+    var pUrl = safeUrl(item.poster);
+    poster.src = pUrl;
+    poster.style.display = pUrl ? "block" : "none";
     var tags = [
       item.year,
       item.category,
@@ -435,7 +449,9 @@
       item.genres,
       item.countries
     ].filter(hasText);
-    el("info-modal-tags").innerHTML = tags.map(function (t) { return '<span class="info-tag">' + t + "</span>"; }).join("");
+    el("info-modal-tags").innerHTML = tags.map(function (t) {
+      return '<span class="info-tag">' + escapeHtml(t) + "</span>";
+    }).join("");
     el("info-modal-slogan").textContent = item.slogan ? "«" + item.slogan + "»" : "";
     el("info-modal-desc").textContent = item.description || "Описание отсутствует.";
   }
@@ -529,9 +545,9 @@
         "<thead><tr>" +
         "<th>Постер</th>" +
         "<th style='text-align:left'>Название</th>" +
-        "<th><button type='button' data-sort='year' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + headerLabel("year") + "</button></th>" +
-        "<th><button type='button' data-sort='category' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + headerLabel("category") + "</button></th>" +
-        "<th><button type='button' data-sort='rating' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + headerLabel("rating") + "</button></th>" +
+        "<th><button type='button' data-sort='year' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + escapeHtml(headerLabel("year")) + "</button></th>" +
+        "<th><button type='button' data-sort='category' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + escapeHtml(headerLabel("category")) + "</button></th>" +
+        "<th><button type='button' data-sort='rating' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + escapeHtml(headerLabel("rating")) + "</button></th>" +
         "<th>Действия</th>" +
         "</tr></thead>";
       table.querySelectorAll("thead button[data-sort]").forEach(function (thBtn) {
@@ -544,9 +560,11 @@
 
     rows.forEach(function (item, idx) {
       var numText = (idx + 1) + ".";
+      var safeHref = safeUrl(item.url) || "#";
+      var safePoster = safeUrl(item.poster);
       var watch = document.createElement("a");
       watch.className = "watch-btn";
-      watch.href = item.url;
+      watch.href = safeHref;
       watch.target = "_blank";
       watch.rel = "noopener noreferrer";
       watch.textContent = "Смотреть";
@@ -604,10 +622,10 @@
         var card = document.createElement("div");
         card.className = "kp-card";
         card.innerHTML =
-          '<div class="kp-card-top"><div class="kp-card-top-left"><span class="index-num">' + numText + '</span></div><span class="cat-badge">' + item.category + '</span></div>' +
-          '<div class="kp-card-title">' + item.title + '</div>' +
-          '<div class="kp-card-poster-wrap">' + (item.poster ? '<img class="kp-card-poster" src="' + item.poster + '" alt="">' : '') + '</div>' +
-          '<div style="color:#94a3b8;font-size:14px;">' + item.year + (item.rating ? " • ★ " + item.rating : "") + "</div>";
+          '<div class="kp-card-top"><div class="kp-card-top-left"><span class="index-num">' + escapeHtml(numText) + '</span></div><span class="cat-badge">' + escapeHtml(item.category) + '</span></div>' +
+          '<div class="kp-card-title">' + escapeHtml(item.title) + '</div>' +
+          '<div class="kp-card-poster-wrap">' + (safePoster ? '<img class="kp-card-poster" src="' + escapeHtml(safePoster) + '" alt="">' : '') + '</div>' +
+          '<div style="color:#94a3b8;font-size:14px;">' + escapeHtml(item.year) + (item.rating ? " • ★ " + escapeHtml(item.rating) : "") + "</div>";
         card.querySelector(".kp-card-top-left").appendChild(infoBtn);
         card.appendChild(act);
         if (isCol && !sortKey && !categoryFilter) attachDragHandlers(card, idx);
@@ -615,11 +633,11 @@
       } else {
         var tr = document.createElement("tr");
         tr.innerHTML =
-          '<td><div class="poster-cell-wrap"><div class="index-stack"><span class="index-num">' + numText + '</span></div>' + (item.poster ? '<img class="poster-img" src="' + item.poster + '" alt="">' : '<div class="poster-empty">—</div>') + '</div></td>' +
-          '<td class="title-cell">' + item.title + '</td>' +
-          '<td style="text-align:center">' + item.year + '</td>' +
-          '<td style="text-align:center"><span class="cat-badge">' + item.category + '</span></td>' +
-          '<td style="text-align:center">' + (item.rating ? "★ " + item.rating : "—") + '</td>' +
+          '<td><div class="poster-cell-wrap"><div class="index-stack"><span class="index-num">' + escapeHtml(numText) + '</span></div>' + (safePoster ? '<img class="poster-img" src="' + escapeHtml(safePoster) + '" alt="">' : '<div class="poster-empty">—</div>') + '</div></td>' +
+          '<td class="title-cell">' + escapeHtml(item.title) + '</td>' +
+          '<td style="text-align:center">' + escapeHtml(item.year) + '</td>' +
+          '<td style="text-align:center"><span class="cat-badge">' + escapeHtml(item.category) + '</span></td>' +
+          '<td style="text-align:center">' + (item.rating ? "★ " + escapeHtml(item.rating) : "—") + '</td>' +
           '<td></td>';
         tr.firstChild.firstChild.firstChild.appendChild(infoBtn);
         var mobileActions = document.createElement("span");
@@ -633,7 +651,7 @@
         if (clonedCol) clonedCol.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(clonedCol, item); });
         if (clonedRm) clonedRm.addEventListener("click", function () { removeFromCol(idx); });
         if (clonedInfo) clonedInfo.addEventListener("click", function () { openInfo(item); });
-        if (clonedWatch) { clonedWatch.href = item.url; clonedWatch.target = "_blank"; clonedWatch.rel = "noopener noreferrer"; }
+        if (clonedWatch) { clonedWatch.href = safeHref; clonedWatch.target = "_blank"; clonedWatch.rel = "noopener noreferrer"; }
         tr.cells[1].appendChild(mobileActions);
         tr.lastChild.appendChild(act);
         if (isCol && !sortKey && !categoryFilter) attachDragHandlers(tr, idx);
@@ -733,13 +751,15 @@
     el("view-list-btn").addEventListener("click", function () {
       viewMode = "list";
       renderMoviesViewIcons(viewMode);
-      renderRows(activeView === "search" ? lastRows : (findCol(activeView).items || []), activeView !== "search", lastTotal);
+      var col = activeView !== "search" ? findCol(activeView) : null;
+      renderRows(col ? (col.items || []) : lastRows, Boolean(col), col ? (col.items || []).length : lastTotal);
     });
 
     el("view-cards-btn").addEventListener("click", function () {
       viewMode = "cards";
       renderMoviesViewIcons(viewMode);
-      renderRows(activeView === "search" ? lastRows : (findCol(activeView).items || []), activeView !== "search", lastTotal);
+      var col = activeView !== "search" ? findCol(activeView) : null;
+      renderRows(col ? (col.items || []) : lastRows, Boolean(col), col ? (col.items || []).length : lastTotal);
     });
 
     el("col-trigger").addEventListener("click", function (ev) { ev.stopPropagation(); toggleColDropdown(); });
