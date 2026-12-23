@@ -1,66 +1,266 @@
 (function () {
-  "use strict";
+  const STORAGE_ACCOUNT = "maxtv_account_v1";
+  const STORAGE_CUSTOM_PROXY = "maxtv_hls_proxy_v1";
+  const DEFAULT_WORKER_PROXY = "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
 
-  var cfg = window.TV_CONFIG || {};
-  var storageCfg = cfg.storage || {};
-  var endpoints = cfg.endpoints || {};
-  var watchUrls = cfg.watchUrls || {};
-  var apiKeys = Array.isArray(cfg.apiKeys) && cfg.apiKeys.length ? cfg.apiKeys : [];
-  var keyIdx = 0;
+  let account = localStorage.getItem(STORAGE_ACCOUNT) || "Гость";
+  let channels = [];
+  let favorites = [];
+  let savedPlaylists = [];
+  let activePlaylistId = null;
+  let activeFolder = "__ALL__";
+  let viewMode = "list";
+  let channelSearchQuery = "";
+  let hls = null;
+  let hlsFallbackTried = false;
+  let mediaRecoverTried = false;
+  let workerProxyTried = false;
+  let proxyRetryIndex = 0;
+  let activeStreamToken = 0;
+  let streamStartedAt = 0;
+  let waitHeartbeatTimer = null;
+  let errorSeq = 0;
+  let errorLogVisible = false;
+  const blockedProxies = new Set();
 
-  var DETAILS_CACHE_KEY = storageCfg.detailsCache || "kp_tv_cache_details_v1";
-  var SEASONS_CACHE_KEY = storageCfg.seasonsCache || "kp_tv_cache_seasons_v1";
-  var DETAILS_TTL = storageCfg.detailsTtlMs || (48 * 60 * 60 * 1000);
-  var SEASONS_TTL = storageCfg.seasonsTtlMs || (24 * 60 * 60 * 1000);
+  let playQueue = [];
+  let playIndex = -1;
+  let returnScrollY = 0;
+  let returnChannelKey = "";
+  let isPlayerOpen = false;
+  let historyPushed = false;
+  let osdTimer = null;
 
-  var MONTHS_RU = [
-    "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
-    "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
-  ];
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchActive = false;
 
-  var lastRows = [];
-  var lastTotal = 0;
-  var lastQuery = "";
-  var feedMode = "search";
-  var activeView = "search";
-  var viewMode = "list";
-  var sortKey = "";
-  var sortDir = "";
-  var categoryFilter = "";
-  var currentPage = 1;
-  var totalPages = 1;
-  var isLoading = false;
-  var premieresOffset = 0;
-  var popularPage = 1;
-  var pickerEl = null;
-  var fallbackRows = [];
-  var dragFromIdx = -1;
+  const accountLabel = document.getElementById("accountLabel");
+  const accountInput = document.getElementById("accountInput");
+  const uploadControls = document.getElementById("uploadControls");
+  const activeSourceBox = document.getElementById("activeSourceBox");
+  const activeSourceText = document.getElementById("activeSourceText");
+  const btnToggleErrors = document.getElementById("btnToggleErrors");
+  const savedPlaylistsBar = document.getElementById("savedPlaylistsBar");
+  const folderList = document.getElementById("folderList");
+  const channelList = document.getElementById("channelList");
+  const channelColTitle = document.getElementById("channelColTitle");
+  const playerStage = document.getElementById("playerStage");
+  const playerCloseBtn = document.getElementById("playerCloseBtn");
+  const osdBadge = document.getElementById("osdBadge");
+  const osdTitle = document.getElementById("osdTitle");
+  const osdSub = document.getElementById("osdSub");
+  const videoEl = document.getElementById("videoEl");
 
-  function el(id) { return document.getElementById(id); }
-  function hasText(v) { return v !== undefined && v !== null && String(v).trim() !== ""; }
-  function isMobile() {
-    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 680;
+  function syncErrorStackVisibility() {
+    const pageStack = document.getElementById("iptvPageErrorStack");
+    if (pageStack) {
+      const shouldShow = Boolean(errorLogVisible && pageStack.childElementCount > 0);
+      pageStack.classList.toggle("open", shouldShow);
+      pageStack.style.display = shouldShow ? "block" : "none";
+    }
+    if (btnToggleErrors) {
+      btnToggleErrors.textContent = errorLogVisible ? "Скрыть ошибки" : "Показать ошибки";
+    }
   }
-  function effMode() { return isMobile() ? "list" : viewMode; }
 
-  function escapeHtml(v) {
-    return String(v || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  function ensureErrorStack() {
+    const oldPlayerStack = document.getElementById("iptvPlayerErrorStack");
+    if (oldPlayerStack) oldPlayerStack.remove();
+
+    let pageStack = document.getElementById("iptvPageErrorStack");
+    if (!pageStack) {
+      const iptvRoot = document.getElementById("viewIptv");
+      pageStack = document.createElement("div");
+      pageStack.id = "iptvPageErrorStack";
+      pageStack.className = "iptv-error-stack";
+      if (activeSourceBox && activeSourceBox.parentNode) {
+        activeSourceBox.insertAdjacentElement("afterend", pageStack);
+      } else if (iptvRoot) {
+        iptvRoot.prepend(pageStack);
+      }
+    }
+    syncErrorStackVisibility();
+    return pageStack;
   }
 
-  function safeUrl(v) {
-    var s = String(v || "").trim();
-    return /^https?:\/\//i.test(s) ? s : "";
+  function pushPersistentLog(msg, kind) {
+    const pageStack = ensureErrorStack();
+    if (!pageStack) return;
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8);
+    const prefix = kind === "ok" ? "OK" : kind === "error" ? "ERR" : "INF";
+    const line = `#${++errorSeq} [${ts}] [${prefix}] ${msg}`;
+
+    const row = document.createElement("div");
+    row.textContent = line;
+    if (kind === "ok") row.style.color = "#86efac";
+    else if (kind === "info") row.style.color = "#fde68a";
+    pageStack.appendChild(row);
+    pageStack.scrollTop = pageStack.scrollHeight;
+    syncErrorStackVisibility();
   }
 
-  function renderMoviesViewIcons(activeMode) {
-    var btnList = el("view-list-btn");
-    var btnCards = el("view-cards-btn");
+  function clearPersistentLog() {
+    const pageStack = ensureErrorStack();
+    if (!pageStack) return;
+    pageStack.innerHTML = "";
+    syncErrorStackVisibility();
+  }
+
+  function clearWaitHeartbeat() {
+    if (waitHeartbeatTimer) {
+      clearInterval(waitHeartbeatTimer);
+      waitHeartbeatTimer = null;
+    }
+  }
+
+  function armWaitHeartbeat(token) {
+    clearWaitHeartbeat();
+    waitHeartbeatTimer = setInterval(() => {
+      if (token !== activeStreamToken || !isPlayerOpen || !videoEl) {
+        clearWaitHeartbeat();
+        return;
+      }
+      if (!videoEl.paused && videoEl.readyState >= 3) {
+        clearWaitHeartbeat();
+        return;
+      }
+      const sec = Math.round((Date.now() - streamStartedAt) / 1000);
+      pushPersistentLog(`Буферизация ${sec} с (readyState=${videoEl.readyState})`, "info");
+    }, 5000);
+  }
+
+  function setStatus(msg, kind, timeoutMs) {
+    pushPersistentLog(msg, kind || "info");
+    if (window.TVApp && typeof window.TVApp.setStatus === "function") {
+      window.TVApp.setStatus(msg, kind || "info", timeoutMs || 60000);
+    }
+  }
+
+  function currentAccountName() {
+    if (window.MaxTVAuth && typeof window.MaxTVAuth.getAccountLabel === "function") {
+      return window.MaxTVAuth.getAccountLabel();
+    }
+    return account || "Гость";
+  }
+
+  function userKey(suffix) {
+    return `maxtv_${encodeURIComponent(currentAccountName())}_${suffix}`;
+  }
+
+  function setHidden(node, hidden) {
+    if (!node) return;
+    node.classList.toggle("hidden", Boolean(hidden));
+  }
+
+  function detectPlaybackPlatform() {
+    const ua = navigator.userAgent || "";
+    const isTvUa = /SmartTV|SMART-TV|Web0S|WebOS|Tizen|BRAVIA|AFT|AppleTV|HbbTV|NetCast|Viera|CrKey|GoogleTV|Android TV/i.test(ua);
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const hasTouch = (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
+      ("ontouchstart" in window) ||
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+
+    if (isTvUa) return "tv";
+    if (isMobileUa && window.innerWidth <= 680) return "mobile";
+    if (isMobileUa && !hasTouch) return "mobile";
+    if (hasTouch) return "tv";
+    return "pc";
+  }
+
+  function isHttpsPage() {
+    return typeof location !== "undefined" && location.protocol === "https:";
+  }
+
+  function isAlreadyProxied(url) {
+    return /workers\.dev\/\?url=/i.test(url || "") || /[?&]url=/i.test(url || "");
+  }
+
+  function unwrapProxiedUrl(url) {
+    if (!url) return "";
+    try {
+      const parsed = new URL(url);
+      const inner = parsed.searchParams.get("url");
+      if (inner) return decodeURIComponent(inner);
+    } catch (_) {}
+    const m = String(url).match(/[?&]url=([^&]+)/i);
+    if (m) {
+      try { return decodeURIComponent(m[1]); } catch (_) {}
+    }
+    return url;
+  }
+
+  function toDirectHttpsManifestUrl(url) {
+    const raw = unwrapProxiedUrl(url);
+    if (!raw) return "";
+    if (!isHttpsPage()) return raw;
+    let out = raw.replace(/^http:\/\//i, "https://");
+    out = out.replace(/^https:\/\/ottlinks\.club(\/|$)/i, "https://x7.cdntv.online$1");
+    out = out.replace(/^https:\/\/x\d+\.cdntv\.online(\/|$)/i, "https://x7.cdntv.online$1");
+    return out;
+  }
+
+  function isBlockedLogoUrl(url) {
+    return /(?:^|\.)widget\.ottplayer\.tv\b/i.test(String(url || "").replace(/^https?:\/\//i, ""));
+  }
+
+  function ensureChannelHeaderControls() {
+    if (!channelColTitle) return;
+
+    const btnList = document.getElementById("btnViewList");
+    const btnGrid = document.getElementById("btnViewGrid");
+    const parent = channelColTitle.parentElement;
+
+    if (parent) {
+      parent.classList.add("iptv-channels-header");
+      let leftCluster = parent.querySelector(".iptv-header-left");
+      if (!leftCluster) {
+        leftCluster = document.createElement("div");
+        leftCluster.className = "iptv-header-left";
+        parent.insertBefore(leftCluster, channelColTitle);
+        leftCluster.appendChild(channelColTitle);
+      }
+      if (btnList && btnList.parentElement !== leftCluster) leftCluster.appendChild(btnList);
+      if (btnGrid && btnGrid.parentElement !== leftCluster) leftCluster.appendChild(btnGrid);
+
+      let searchWrap = document.getElementById("iptvSearchWrap");
+      if (!searchWrap) {
+        searchWrap = document.createElement("div");
+        searchWrap.id = "iptvSearchWrap";
+        searchWrap.className = "iptv-search-wrap";
+
+        const input = document.createElement("input");
+        input.type = "search";
+        input.id = "iptvChannelSearch";
+        input.className = "iptv-search-input";
+        input.placeholder = "Поиск по каналам...";
+        input.setAttribute("aria-label", "Поиск по каналам");
+        input.addEventListener("input", () => {
+          channelSearchQuery = input.value.trim();
+          renderTree(true);
+        });
+
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.id = "iptvChannelSearchClear";
+        clearBtn.className = "iptv-search-clear";
+        clearBtn.title = "Очистить поиск";
+        clearBtn.textContent = "×";
+        clearBtn.addEventListener("click", () => {
+          input.value = "";
+          channelSearchQuery = "";
+          renderTree(true);
+          input.focus();
+        });
+
+        searchWrap.append(input, clearBtn);
+        parent.insertAdjacentElement("afterend", searchWrap);
+      }
+    }
+
     if (btnList) {
-      btnList.classList.add("iptv-icon-btn");
+      btnList.classList.add("view-mode-btn");
       btnList.setAttribute("aria-label", "Список");
       btnList.title = "Список";
       btnList.innerHTML =
@@ -69,777 +269,951 @@
         '<rect x="3" y="8.9" width="14" height="2.2" rx="1.1"></rect>' +
         '<rect x="3" y="13.3" width="14" height="2.2" rx="1.1"></rect>' +
         "</svg>";
-      btnList.classList.toggle("active", activeMode === "list");
+      btnList.classList.toggle("active", viewMode === "list");
     }
-    if (btnCards) {
-      btnCards.classList.add("iptv-icon-btn");
-      btnCards.setAttribute("aria-label", "Карточки");
-      btnCards.title = "Карточки";
-      btnCards.innerHTML =
+    if (btnGrid) {
+      btnGrid.classList.add("view-mode-btn");
+      btnGrid.setAttribute("aria-label", "Плитка");
+      btnGrid.title = "Плитка";
+      btnGrid.innerHTML =
         '<svg viewBox="0 0 20 20" aria-hidden="true">' +
         '<rect x="3.5" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
         '<rect x="11.3" y="3.5" width="5.2" height="5.2" rx="1.3"></rect>' +
         '<rect x="3.5" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
         '<rect x="11.3" y="11.3" width="5.2" height="5.2" rx="1.3"></rect>' +
         "</svg>";
-      btnCards.classList.toggle("active", activeMode === "cards");
+      btnGrid.classList.toggle("active", viewMode === "grid");
     }
   }
 
-  function parseNum(v) {
-    var m = String(v || "").replace(",", ".").match(/-?\d+(?:\.\d+)?/);
-    return m ? parseFloat(m[0]) : NaN;
-  }
+  window.MaxTV = window.MaxTV || {};
+  window.MaxTV.getAccount = currentAccountName;
+  window.MaxTV.userKey = userKey;
+  window.MaxTV.clearErrorLog = clearPersistentLog;
+  window.MaxTV.closePlayer = () => closePlayer(false);
+  window.MaxTV.setHlsProxy = function (prefix) {
+    try {
+      if (prefix) localStorage.setItem(STORAGE_CUSTOM_PROXY, String(prefix).trim());
+      else localStorage.removeItem(STORAGE_CUSTOM_PROXY);
+      blockedProxies.clear();
+    } catch (_) {}
+  };
 
-  function getCategories(rows) {
-    var map = Object.create(null);
-    (rows || []).forEach(function (r) {
-      var c = String((r && r.category) || "").trim();
-      if (c) map[c] = true;
-    });
-    return Object.keys(map).sort(function (a, b) { return a.localeCompare(b, "ru"); });
-  }
-
-  function getCurrentSourceRows() {
-    if (activeView !== "search") {
-      var col = findCol(activeView);
-      return (col && col.items) || [];
+  function resolveSavedFolder(preferredFolder) {
+    if (preferredFolder === "__FAV__" && favorites.length > 0) return "__FAV__";
+    if (preferredFolder === "__ALL__") return "__ALL__";
+    if (preferredFolder && channels.some((c) => (c.group || "Без папки") === preferredFolder)) {
+      return preferredFolder;
     }
-    return lastRows || [];
+    return favorites.length > 0 ? "__FAV__" : "__ALL__";
   }
 
-  function applySortAndFilter(rows) {
-    var list = (rows || []).slice();
-    if (categoryFilter) {
-      list = list.filter(function (r) { return String(r.category || "").trim() === categoryFilter; });
+  function loadUserState() {
+    account = currentAccountName();
+    if (accountLabel) accountLabel.textContent = `Профиль: ${account}`;
+    if (accountInput) accountInput.value = account === "Гость" ? "" : account;
+
+    try {
+      favorites = JSON.parse(localStorage.getItem(userKey("fav_v1")) || "[]");
+      if (!Array.isArray(favorites)) favorites = [];
+    } catch (_) { favorites = []; }
+
+    try {
+      savedPlaylists = JSON.parse(localStorage.getItem(userKey("playlists_v1")) || "[]");
+      if (!Array.isArray(savedPlaylists)) savedPlaylists = [];
+    } catch (_) { savedPlaylists = []; }
+
+    const lastState = (window.TVApp && typeof window.TVApp.getLastState === "function")
+      ? window.TVApp.getLastState()
+      : { tab: "movies", collectionId: "", folder: "__ALL__" };
+
+    const lastId = localStorage.getItem(userKey("active_pl_v1"));
+    const found = savedPlaylists.find((p) => p.id === lastId) || savedPlaylists[0];
+    if (found) {
+      activateSavedPlaylist(found.id, false, lastState.folder);
+    } else {
+      activePlaylistId = null;
+      channels = [];
+      activeFolder = resolveSavedFolder(lastState.folder);
+      setHidden(uploadControls, false);
+      setHidden(activeSourceBox, true);
+      renderSavedBar();
+      renderTree();
     }
-    if ((sortKey === "year" || sortKey === "rating") && sortDir) {
-      var factor = sortDir === "asc" ? 1 : -1;
-      list.sort(function (a, b) {
-        var na = parseNum(a[sortKey]);
-        var nb = parseNum(b[sortKey]);
-        var aEmpty = Number.isNaN(na);
-        var bEmpty = Number.isNaN(nb);
-        if (aEmpty && bEmpty) return 0;
-        if (aEmpty) return 1;
-        if (bEmpty) return -1;
-        if (na !== nb) return (na - nb) * factor;
-        return String(a.title || "").localeCompare(String(b.title || ""), "ru");
+
+    if (typeof window.MaxTV.onAccountChange === "function") {
+      window.MaxTV.onAccountChange(account);
+    }
+  }
+
+  function saveUserPlaylists() {
+    try { localStorage.setItem(userKey("playlists_v1"), JSON.stringify(savedPlaylists)); } catch (_) {}
+  }
+
+  function saveFavorites() {
+    try { localStorage.setItem(userKey("fav_v1"), JSON.stringify(favorites)); } catch (_) {}
+    if (window.TVApp && typeof window.TVApp.syncFavoritesToCloud === "function") {
+      window.TVApp.syncFavoritesToCloud(favorites);
+    }
+  }
+
+  function favKey(ch) {
+    return `${ch.tvgId || ""}|||${ch.name}|||${ch.url}`;
+  }
+
+  function isFav(ch) {
+    return favorites.some((f) => f.key === favKey(ch));
+  }
+
+  function toggleFav(ch) {
+    const key = favKey(ch);
+    const idx = favorites.findIndex((f) => f.key === key);
+    if (idx >= 0) {
+      favorites.splice(idx, 1);
+      if (activeFolder === "__FAV__" && favorites.length === 0) activeFolder = "__ALL__";
+    } else {
+      favorites.push({
+        key,
+        tvgId: ch.tvgId || "",
+        name: ch.name,
+        group: ch.group || "Без папки",
+        url: ch.url,
+        logo: ch.logo || ""
       });
     }
-    return list;
+    saveFavorites();
+    persistFolderState();
+    renderTree();
   }
 
-  function cycleHeader(key) {
-    var sourceRows = getCurrentSourceRows();
-    if (key === "category") {
-      var cats = getCategories(sourceRows);
-      if (!cats.length) categoryFilter = "";
-      else if (!categoryFilter) categoryFilter = cats[0];
-      else {
-        var idx = cats.indexOf(categoryFilter);
-        categoryFilter = (idx >= 0 && idx + 1 < cats.length) ? cats[idx + 1] : "";
-      }
-      sortKey = categoryFilter ? "category" : "";
-      sortDir = "";
-    } else if (key === "year" || key === "rating") {
-      categoryFilter = "";
-      if (sortKey !== key) { sortKey = key; sortDir = "desc"; }
-      else if (sortDir === "desc") { sortDir = "asc"; }
-      else { sortKey = ""; sortDir = ""; }
+  function persistFolderState() {
+    if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
+      window.TVApp.saveLastState({ tab: "iptv", folder: activeFolder });
     }
-    var isCol = activeView !== "search";
-    renderRows(sourceRows, isCol, isCol ? sourceRows.length : lastTotal);
   }
 
-  function headerLabel(key) {
-    if (key === "year") return sortKey !== "year" || !sortDir ? "Год ↕" : (sortDir === "desc" ? "Год ↓" : "Год ↑");
-    if (key === "rating") return sortKey !== "rating" || !sortDir ? "Рейтинг ↕" : (sortDir === "desc" ? "Рейтинг ↓" : "Рейтинг ↑");
-    if (key === "category") return categoryFilter ? ("Категория: " + categoryFilter + " ↕") : "Категория ↕";
-    return "";
+  function extractAttr(line, name) {
+    const m = line.match(new RegExp(`${name}="([^"]*)"`, "i"));
+    return m ? m[1].trim() : "";
   }
 
-  function loadCache(key) {
-    try { var raw = window.localStorage.getItem(key); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
-  }
-  function saveCache(key, obj) {
-    try { window.localStorage.setItem(key, JSON.stringify(obj)); } catch (e) {}
-  }
-
-  function setCollectionScrollLock(locked) {
-    var shouldLock = Boolean(locked || pickerEl);
-    document.body.classList.toggle("col-lock", shouldLock);
-    document.documentElement.classList.toggle("col-lock", shouldLock);
+  function resolveUrl(rawUrl, baseUrl) {
+    if (!rawUrl) return "";
+    if (!baseUrl) return rawUrl;
+    try { return new URL(rawUrl, baseUrl).href; } catch (_) { return rawUrl; }
   }
 
-  function closeColDropdown() {
-    var list = el("col-list");
-    var trigger = el("col-trigger");
-    if (list) list.classList.remove("open");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
-    setCollectionScrollLock(false);
-  }
-
-  function toggleColDropdown() {
-    var list = el("col-list");
-    var trigger = el("col-trigger");
-    if (!list) return;
-    syncCollectionsUi();
-    var isOpen = list.classList.toggle("open");
-    if (trigger) trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
-    setCollectionScrollLock(isOpen);
-  }
-
-  function apiGet(url, ok, fail, attempt) {
-    var tryNum = attempt || 0;
-    var key = apiKeys[keyIdx % apiKeys.length] || "";
-    var xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
-    if (key) xhr.setRequestHeader("X-API-KEY", key);
-    xhr.timeout = 14000;
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState !== 4) return;
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try { ok(JSON.parse(xhr.responseText)); } catch (e) { fail(e); }
-        return;
+  function parseM3U(text, fallbackGroup, baseUrl) {
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    let cur = null;
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#EXTM3U")) continue;
+      if (line.startsWith("#EXTINF:")) {
+        const group = extractAttr(line, "group-title") || fallbackGroup || "Без папки";
+        const logo = resolveUrl(extractAttr(line, "tvg-logo"), baseUrl);
+        const rawTvgId = extractAttr(line, "tvg-id");
+        const tvgId = rawTvgId === "0" ? "" : rawTvgId;
+        const idx = line.lastIndexOf(",");
+        const name = idx >= 0 ? line.slice(idx + 1).trim() : "Канал";
+        cur = { tvgId, name, group, url: "", logo };
+      } else if (!line.startsWith("#") && cur) {
+        cur.url = line;
+        out.push(cur);
+        cur = null;
       }
-      if ((xhr.status === 401 || xhr.status === 402 || xhr.status === 429) && tryNum + 1 < apiKeys.length) {
-        keyIdx = (keyIdx + 1) % apiKeys.length;
-        apiGet(url, ok, fail, tryNum + 1);
-        return;
-      }
-      fail(new Error("HTTP " + xhr.status));
-    };
-    xhr.ontimeout = function () { fail(new Error("timeout")); };
-    xhr.onerror = function () { fail(new Error("network")); };
-    xhr.send();
-  }
-
-  function loadCatalogFallback() {
-    var xhr = new XMLHttpRequest();
-    xhr.open("GET", "catalog.json", true);
-    xhr.onreadystatechange = function () {
-      if (xhr.readyState === 4 && xhr.status >= 200 && xhr.status < 300) {
-        try {
-          var d = JSON.parse(xhr.responseText);
-          if (d && Array.isArray(d.fallbackMovies)) fallbackRows = d.fallbackMovies;
-        } catch (e) {}
-      }
-    };
-    xhr.send();
-  }
-
-  function mapRecord(f) {
-    f = f || {};
-    var title = hasText(f.nameRu) ? f.nameRu.trim() : (hasText(f.nameEn) ? f.nameEn.trim() : (f.title || ""));
-    if (!title) return null;
-    var id = String(f.filmId || f.kinopoiskId || "").trim();
-    var poster = f.posterUrlPreview || f.posterUrl || f.poster || "";
-    var isSer = /series/i.test(String(f.type || "")) || Boolean(f.isSeries);
-    var cat = /мульт|anim/i.test(String(f.type || "")) ? "Мультфильм" : (isSer ? "Сериал" : "Фильм");
-    var rating = String(f.ratingKinopoisk || f.rating || "").trim();
-    var year = String(f.year || "").trim() || "—";
-    var base = isSer ? (watchUrls.seriesCx || "https://www.kinopoisk.cx/series/") : (watchUrls.filmCx || "https://www.kinopoisk.cx/film/");
-    var url = id ? (base + id + "/") : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title));
-    return {
-      filmId: id,
-      title: title,
-      subtitle: f.nameOriginal || f.subtitle || "",
-      year: year,
-      category: cat,
-      rating: rating,
-      duration: f.duration || "",
-      genres: Array.isArray(f.genres) ? f.genres.map(function (g) { return g.genre; }).join(", ") : (f.genres || ""),
-      countries: Array.isArray(f.countries) ? f.countries.map(function (c) { return c.country; }).join(", ") : (f.countries || ""),
-      description: f.description || "",
-      slogan: f.slogan || "",
-      poster: poster,
-      isSeries: isSer,
-      url: url
-    };
-  }
-
-  function getProfileSafe() {
-    if (window.TVApp && typeof window.TVApp.getProfile === "function") return window.TVApp.getProfile();
-    return { collections: [], viewMode: "list", lastCollectionId: "" };
-  }
-
-  function saveProfileSafe(nextProfile) {
-    if (window.TVApp && typeof window.TVApp.saveProfile === "function") window.TVApp.saveProfile(nextProfile);
-  }
-
-  function getCollections() { return getProfileSafe().collections || []; }
-  function findCol(id) { return getCollections().find(function (c) { return c.id === id; }) || null; }
-
-  function syncCollectionsUi() {
-    var p = getProfileSafe();
-    var cols = p.collections || [];
-    var col = activeView !== "search" ? findCol(activeView) : null;
-    if (!col) activeView = "search";
-    if (el("col-trigger-label")) {
-      el("col-trigger-label").textContent = col ? (col.name + " (" + (col.items || []).length + ")") : "Выберите коллекцию";
     }
-    if (el("del-col-btn")) el("del-col-btn").disabled = !col;
-    var list = el("col-list");
-    if (!list) return;
-    list.innerHTML = "";
-    if (!cols.length) {
-      list.innerHTML = '<div class="col-option">—</div>';
+    return out;
+  }
+
+  function registerAndActivatePlaylist(name, sourceType, list, url) {
+    const id = `${sourceType}:${name}`;
+    const existing = savedPlaylists.find((p) => p.id === id);
+    const record = { id, name, sourceType, url: url || "", channels: list };
+    if (existing) Object.assign(existing, record);
+    else savedPlaylists.unshift(record);
+    saveUserPlaylists();
+    activateSavedPlaylist(id, true, "__ALL__");
+  }
+
+  function activateSavedPlaylist(id, persistActive, preferredFolder) {
+    const pl = savedPlaylists.find((p) => p.id === id);
+    if (!pl) return;
+    activePlaylistId = pl.id;
+    channels = pl.channels || [];
+    activeFolder = resolveSavedFolder(preferredFolder || "__ALL__");
+    if (persistActive) {
+      try { localStorage.setItem(userKey("active_pl_v1"), pl.id); } catch (_) {}
+    }
+    setHidden(uploadControls, true);
+    setHidden(activeSourceBox, false);
+    if (activeSourceText) activeSourceText.textContent = `Источник: ${pl.name}`;
+    renderSavedBar();
+    renderTree();
+  }
+
+  function clearActiveSource() {
+    activePlaylistId = null;
+    channels = [];
+    activeFolder = favorites.length > 0 ? "__FAV__" : "__ALL__";
+    try { localStorage.removeItem(userKey("active_pl_v1")); } catch (_) {}
+    const urlInput = document.getElementById("urlInput");
+    if (urlInput) urlInput.value = "";
+    setHidden(uploadControls, false);
+    setHidden(activeSourceBox, true);
+    if (activeSourceText) activeSourceText.textContent = "";
+    errorLogVisible = false;
+    syncErrorStackVisibility();
+    renderSavedBar();
+    renderTree();
+  }
+
+  function deleteSavedPlaylist(id) {
+    savedPlaylists = savedPlaylists.filter((p) => p.id !== id);
+    saveUserPlaylists();
+    if (activePlaylistId === id) clearActiveSource();
+    else renderSavedBar();
+  }
+
+  function renderSavedBar() {
+    if (!savedPlaylistsBar) return;
+    savedPlaylistsBar.innerHTML = "";
+    if (!savedPlaylists.length) return;
+    const title = document.createElement("span");
+    title.className = "account-tag";
+    title.textContent = "Сохранённые плейлисты:";
+    savedPlaylistsBar.appendChild(title);
+    for (const pl of savedPlaylists) {
+      const chip = document.createElement("div");
+      chip.className = "saved-chip" + (pl.id === activePlaylistId ? " active" : "");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "label-btn";
+      btn.textContent = `${pl.name} (${(pl.channels || []).length})`;
+      btn.onclick = () => activateSavedPlaylist(pl.id, true, activeFolder);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.title = "Удалить из сохранённых";
+      del.textContent = "×";
+      del.onclick = () => deleteSavedPlaylist(pl.id);
+      chip.append(btn, del);
+      savedPlaylistsBar.appendChild(chip);
+    }
+  }
+
+  function createLogoBadge(ch) {
+    const box = document.createElement("div");
+    box.className = "logo-badge";
+    const words = (ch.name || "TV").trim().split(/\s+/);
+    const initials = (words.length > 1
+      ? words.slice(0, 2).map((w) => w[0]).join("")
+      : (ch.name || "TV").slice(0, 3)).toUpperCase();
+    box.textContent = initials;
+    if (ch.logo && !isBlockedLogoUrl(ch.logo)) {
+      const img = document.createElement("img");
+      img.src = ch.logo;
+      img.alt = ch.name || "";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => { img.remove(); box.textContent = initials; };
+      box.textContent = "";
+      box.appendChild(img);
+    }
+    return box;
+  }
+
+  function getVisibleChannels() {
+    let list;
+    if (activeFolder === "__FAV__") list = favorites;
+    else if (activeFolder === "__ALL__") list = channels;
+    else list = channels.filter((c) => (c.group || "Без папки") === activeFolder);
+
+    const q = channelSearchQuery.toLowerCase();
+    if (!q) return list;
+    return list.filter((c) => {
+      const name = String(c.name || "").toLowerCase();
+      const group = String(c.group || "").toLowerCase();
+      return name.includes(q) || group.includes(q);
+    });
+  }
+
+  function renderTree(preserveSearchFocus) {
+    if (!folderList || !channelList || !channelColTitle) return;
+
+    const counts = new Map();
+    for (const ch of channels) {
+      const g = ch.group || "Без папки";
+      counts.set(g, (counts.get(g) || 0) + 1);
+    }
+    const folders = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    folderList.innerHTML = "";
+
+    if (favorites.length > 0) {
+      const favDiv = document.createElement("div");
+      favDiv.className = "folder-row fav-folder" + (activeFolder === "__FAV__" ? " active" : "");
+      favDiv.innerHTML = `<span>★ Избранное</span><strong>${favorites.length}</strong>`;
+      favDiv.onclick = () => { activeFolder = "__FAV__"; persistFolderState(); renderTree(); };
+      folderList.appendChild(favDiv);
+    }
+    if (channels.length > 0) {
+      const allDiv = document.createElement("div");
+      allDiv.className = "folder-row" + (activeFolder === "__ALL__" ? " active" : "");
+      allDiv.innerHTML = `<span>Все каналы</span><strong>${channels.length}</strong>`;
+      allDiv.onclick = () => { activeFolder = "__ALL__"; persistFolderState(); renderTree(); };
+      folderList.appendChild(allDiv);
+    }
+    for (const [grp, cnt] of folders) {
+      const div = document.createElement("div");
+      div.className = "folder-row" + (activeFolder === grp ? " active" : "");
+      div.innerHTML = `<span>${grp}</span><strong>${cnt}</strong>`;
+      div.onclick = () => { activeFolder = grp; persistFolderState(); renderTree(); };
+      folderList.appendChild(div);
+    }
+
+    const visible = getVisibleChannels();
+    channelColTitle.textContent = `Каналы (${visible.length})`;
+
+    ensureChannelHeaderControls();
+    const clearBtn = document.getElementById("iptvChannelSearchClear");
+    if (clearBtn) clearBtn.classList.toggle("visible", Boolean(channelSearchQuery));
+    if (!preserveSearchFocus) {
+      const input = document.getElementById("iptvChannelSearch");
+      if (input && input.value !== channelSearchQuery) input.value = channelSearchQuery;
+    }
+
+    channelList.className = viewMode === "grid" ? "channels-grid" : "channels-list";
+    channelList.innerHTML = "";
+
+    if (!visible.length) {
+      channelList.innerHTML = channelSearchQuery
+        ? `<div style="color:var(--muted)">Каналы по запросу «${channelSearchQuery}» не найдены.</div>`
+        : `<div style="color:var(--muted)">Загрузите файл плейлиста или укажите ссылку.</div>`;
       return;
     }
-    cols.forEach(function (c) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "col-option" + (col && col.id === c.id ? " active" : "");
-      b.textContent = c.name + " (" + (c.items || []).length + ")";
-      b.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        closeColDropdown();
-        openCollection(c.id);
-      });
-      list.appendChild(b);
-    });
-  }
 
-  function openCollection(id, skipSave) {
-    var p = getProfileSafe();
-    var col = findCol(id);
-    if (!col) return;
-    activeView = col.id;
-    categoryFilter = "";
-    sortKey = "";
-    sortDir = "";
-    if (!skipSave) {
-      saveProfileSafe({ collections: p.collections, viewMode: viewMode, lastCollectionId: col.id });
-      if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
-        window.TVApp.saveLastState({ tab: "movies", collectionId: col.id });
-      }
-    }
-    syncCollectionsUi();
-    renderRows(col.items || [], true, (col.items || []).length);
-  }
+    for (let i = 0; i < visible.length; i++) {
+      const ch = visible[i];
+      const key = favKey(ch);
+      const isFocused = returnChannelKey && returnChannelKey === key;
 
-  function restoreSavedCollectionOnBoot() {
-    var p = getProfileSafe();
-    var st = (window.TVApp && typeof window.TVApp.getLastState === "function")
-      ? window.TVApp.getLastState()
-      : { collectionId: "" };
-    var savedId = st.collectionId || p.lastCollectionId || "";
-    if (savedId && findCol(savedId)) {
-      openCollection(savedId, true);
-      return true;
-    }
-    syncCollectionsUi();
-    return false;
-  }
+      const favBtn = document.createElement("button");
+      favBtn.type = "button";
+      favBtn.className = "fav-btn" + (isFav(ch) ? " active" : "");
+      favBtn.textContent = isFav(ch) ? "★" : "☆";
+      favBtn.onclick = () => toggleFav(ch);
 
-  function closePicker() {
-    if (pickerEl && pickerEl.parentNode) pickerEl.parentNode.removeChild(pickerEl);
-    pickerEl = null;
-    var list = el("col-list");
-    setCollectionScrollLock(Boolean(list && list.classList.contains("open")));
-  }
+      const watchBtn = document.createElement("button");
+      watchBtn.type = "button";
+      watchBtn.className = "primary";
+      watchBtn.textContent = "Смотреть";
+      watchBtn.onclick = () => openPlayer(visible, i);
 
-  function openPicker(btn, item) {
-    closePicker();
-    var p = getProfileSafe();
-    var cols = (p.collections || []).slice();
-    if (!cols.length) {
-      cols.push({ id: "col_" + Date.now(), name: "Посмотрю позже", items: [] });
-      saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: p.lastCollectionId });
-      syncCollectionsUi();
-    }
-    var menu = document.createElement("div");
-    menu.className = "picker-menu";
-    cols.forEach(function (c) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "picker-item";
-      b.textContent = "+ " + c.name;
-      b.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        closePicker();
-        c.items = c.items || [];
-        if (!c.items.some(function (x) { return x.title === item.title && x.year === item.year; })) {
-          c.items.push(item);
-        }
-        saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: p.lastCollectionId });
-        syncCollectionsUi();
-        renderRows(lastRows, false, lastTotal);
-        if (window.TVApp && window.TVApp.setStatus) {
-          window.TVApp.setStatus("Добавлено в «" + c.name + "».", "ok", 2200);
-        }
-      });
-      menu.appendChild(b);
-    });
-    document.body.appendChild(menu);
-    pickerEl = menu;
-    setCollectionScrollLock(true);
-    var r = btn.getBoundingClientRect();
-    menu.style.left = Math.max(12, Math.min(window.innerWidth - 245, r.left)) + "px";
-    menu.style.top = Math.max(12, r.bottom + 6) + "px";
-  }
+      const meta = document.createElement("div");
+      meta.className = "channel-meta";
+      meta.textContent = ch.group || "Без папки";
 
-  function moveInCol(fromIdx, toIdx) {
-    var p = getProfileSafe();
-    var cols = (p.collections || []).slice();
-    var col = cols.find(function (c) { return c.id === activeView; });
-    if (!col || !Array.isArray(col.items) || fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= col.items.length || toIdx >= col.items.length) return;
-    var moved = col.items.splice(fromIdx, 1)[0];
-    col.items.splice(toIdx, 0, moved);
-    saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: col.id });
-    renderRows(col.items, true, col.items.length);
-  }
-
-  function attachDragHandlers(node, idx) {
-    node.draggable = true;
-    node.classList.add("draggable-item");
-    node.addEventListener("dragstart", function (ev) {
-      dragFromIdx = idx;
-      node.classList.add("dragging");
-      if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", String(idx));
-      }
-    });
-    node.addEventListener("dragover", function (ev) {
-      ev.preventDefault();
-      if (dragFromIdx !== -1 && dragFromIdx !== idx) node.classList.add("drag-over");
-    });
-    node.addEventListener("dragleave", function () { node.classList.remove("drag-over"); });
-    node.addEventListener("drop", function (ev) {
-      ev.preventDefault();
-      node.classList.remove("drag-over");
-      var from = dragFromIdx;
-      dragFromIdx = -1;
-      if (from !== -1 && from !== idx) moveInCol(from, idx);
-    });
-    node.addEventListener("dragend", function () {
-      dragFromIdx = -1;
-      document.querySelectorAll(".dragging, .drag-over").forEach(function (n) {
-        n.classList.remove("dragging", "drag-over");
-      });
-    });
-  }
-
-  function removeFromCol(idx) {
-    var p = getProfileSafe();
-    var cols = (p.collections || []).slice();
-    var col = cols.find(function (c) { return c.id === activeView; });
-    if (!col || !Array.isArray(col.items)) return;
-    col.items.splice(idx, 1);
-    saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: col.id });
-    syncCollectionsUi();
-    renderRows(col.items, true, col.items.length);
-  }
-
-  function renderInfoModal(item, seasonsInfo) {
-    el("info-modal-title").textContent = item.title || "";
-    el("info-modal-sub").textContent = item.subtitle || "";
-    var poster = el("info-modal-poster");
-    var pUrl = safeUrl(item.poster);
-    poster.src = pUrl;
-    poster.style.display = pUrl ? "block" : "none";
-    var tags = [
-      item.year,
-      item.category,
-      item.rating ? "★ " + item.rating : "",
-      seasonsInfo || "",
-      item.duration || "",
-      item.genres,
-      item.countries
-    ].filter(hasText);
-    el("info-modal-tags").innerHTML = tags.map(function (t) {
-      return '<span class="info-tag">' + escapeHtml(t) + "</span>";
-    }).join("");
-    el("info-modal-slogan").textContent = item.slogan ? "«" + item.slogan + "»" : "";
-    el("info-modal-desc").textContent = item.description || "Описание отсутствует.";
-  }
-
-  function openInfo(item) {
-    renderInfoModal(item, item.seasonsText || "");
-    el("info-modal-backdrop").classList.add("open");
-    setCollectionScrollLock(true);
-
-    var id = String(item.filmId || "").trim();
-    if (!id || !endpoints.filmDetail) return;
-
-    var now = Date.now();
-    var dCache = loadCache(DETAILS_CACHE_KEY);
-    var sCache = loadCache(SEASONS_CACHE_KEY);
-    var cachedDetail = dCache[id] && (now - dCache[id].ts < DETAILS_TTL) ? dCache[id].data : null;
-
-    var applyDetail = function (d) {
-      if (!d) return;
-      item.subtitle = d.nameOriginal || d.nameEn || item.subtitle;
-      item.description = d.description || d.shortDescription || item.description;
-      item.slogan = d.slogan || item.slogan;
-      item.genres = Array.isArray(d.genres) && d.genres.length ? d.genres.map(function (g) { return g.genre; }).join(", ") : item.genres;
-      item.countries = Array.isArray(d.countries) && d.countries.length ? d.countries.map(function (c) { return c.country; }).join(", ") : item.countries;
-      if (d.filmLength) item.duration = d.filmLength + " мин";
-      if (d.ratingKinopoisk) item.rating = String(d.ratingKinopoisk);
-      if (d.serial) item.isSeries = true;
-      renderInfoModal(item, item.seasonsText || "");
-    };
-
-    if (cachedDetail) {
-      applyDetail(cachedDetail);
-    } else {
-      apiGet(endpoints.filmDetail + id, function (d) {
-        dCache[id] = { ts: Date.now(), data: d };
-        saveCache(DETAILS_CACHE_KEY, dCache);
-        applyDetail(d);
-      }, function () {}, 0);
-    }
-
-    var isSer = Boolean(item.isSeries || /сериал/i.test(String(item.category || "")));
-    if (!isSer) return;
-
-    var cachedSeasons = sCache[id] && (now - sCache[id].ts < SEASONS_TTL) ? sCache[id].data : null;
-    var applySeasons = function (sData) {
-      var total = sData && typeof sData.total === "number"
-        ? sData.total
-        : (sData && Array.isArray(sData.items) ? sData.items.length : 0);
-      if (total > 0) {
-        item.seasonsText = "Сезонов: " + total;
-        renderInfoModal(item, item.seasonsText);
-      }
-    };
-
-    if (cachedSeasons) {
-      applySeasons(cachedSeasons);
-    } else {
-      apiGet(endpoints.filmDetail + id + "/seasons", function (sData) {
-        sCache[id] = { ts: Date.now(), data: sData };
-        saveCache(SEASONS_CACHE_KEY, sCache);
-        applySeasons(sData);
-      }, function () {}, 0);
-    }
-  }
-
-  function renderRows(rawRows, isCol, total) {
-    closePicker();
-    var out = el("out");
-    if (!out) return;
-    out.innerHTML = "";
-    var extraBar = el("movies-sort-bar");
-    if (extraBar && extraBar.parentNode) extraBar.parentNode.removeChild(extraBar);
-
-    var rows = applySortAndFilter(rawRows || []);
-    var mode = effMode();
-    renderMoviesViewIcons(mode);
-    if (el("results-toolbar")) el("results-toolbar").classList.toggle("visible", (rawRows || []).length > 0);
-    if (el("results-count")) {
-      var countText = rows.length ? ("Результатов: " + (categoryFilter ? rows.length : (total || rows.length))) : "";
-      el("results-count").textContent = countText;
-    }
-    if (!rows.length) return;
-
-    var container = document.createElement("div");
-    container.className = mode === "cards" ? "kp-cards-grid" : "";
-    var tbody = null;
-    if (mode === "list") {
-      var table = document.createElement("table");
-      table.className = "kp-table";
-      table.innerHTML =
-        "<thead><tr>" +
-        "<th>Постер</th>" +
-        "<th style='text-align:left'>Название</th>" +
-        "<th><button type='button' data-sort='year' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + escapeHtml(headerLabel("year")) + "</button></th>" +
-        "<th><button type='button' data-sort='category' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + escapeHtml(headerLabel("category")) + "</button></th>" +
-        "<th><button type='button' data-sort='rating' style='background:none;border:0;color:inherit;font:inherit;text-transform:inherit;cursor:pointer;'>" + escapeHtml(headerLabel("rating")) + "</button></th>" +
-        "<th>Действия</th>" +
-        "</tr></thead>";
-      table.querySelectorAll("thead button[data-sort]").forEach(function (thBtn) {
-        thBtn.addEventListener("click", function () { cycleHeader(thBtn.getAttribute("data-sort")); });
-      });
-      tbody = document.createElement("tbody");
-      table.appendChild(tbody);
-      container.appendChild(table);
-    }
-
-    rows.forEach(function (item, idx) {
-      var numText = (idx + 1) + ".";
-      var safeHref = safeUrl(item.url) || "#";
-      var safePoster = safeUrl(item.poster);
-      var watch = document.createElement("a");
-      watch.className = "watch-btn";
-      watch.href = safeHref;
-      watch.target = "_blank";
-      watch.rel = "noopener noreferrer";
-      watch.textContent = "Смотреть";
-
-      var infoBtn = document.createElement("button");
-      infoBtn.type = "button";
-      infoBtn.className = "info-btn";
-      infoBtn.textContent = "i";
-      infoBtn.title = "Информация";
-      infoBtn.addEventListener("click", function () { openInfo(item); });
-
-      var act = document.createElement("div");
-      act.className = "kp-card-actions";
-      act.appendChild(watch);
-
-      if (!isCol) {
-        var addBtn = document.createElement("button");
-        addBtn.type = "button";
-        addBtn.className = "col-btn";
-        addBtn.title = "Добавить в коллекцию";
-        addBtn.textContent = "+ В коллекцию";
-        addBtn.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(addBtn, item); });
-        act.appendChild(addBtn);
+      if (viewMode === "grid") {
+        const card = document.createElement("div");
+        card.className = "channel-card" + (isFocused ? " focused" : "");
+        card.dataset.key = key;
+        const top = document.createElement("div");
+        top.className = "card-top";
+        const text = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "channel-name";
+        title.textContent = ch.name;
+        text.append(title, meta);
+        top.append(favBtn, createLogoBadge(ch), text);
+        card.append(top, watchBtn);
+        channelList.appendChild(card);
       } else {
-        var mainRow = document.createElement("div");
-        mainRow.className = "card-main-row";
-        var rm = document.createElement("button");
-        rm.type = "button";
-        rm.className = "rm-btn";
-        rm.textContent = "Убрать";
-        rm.addEventListener("click", function () { removeFromCol(idx); });
-        mainRow.appendChild(watch);
-        mainRow.appendChild(rm);
-
-        var moves = document.createElement("div");
-        moves.className = "reorder-bar";
-        var dirs = mode === "cards"
-          ? [["←", idx - 1], ["↑", idx - 4], ["↓", idx + 4], ["→", idx + 1]]
-          : [["↑", idx - 1], ["↓", idx + 1]];
-        dirs.forEach(function (pair) {
-          var mb = document.createElement("button");
-          mb.type = "button";
-          mb.className = "move-btn";
-          mb.textContent = pair[0];
-          mb.disabled = pair[1] < 0 || pair[1] >= rows.length;
-          mb.addEventListener("click", function () { moveInCol(idx, pair[1]); });
-          moves.appendChild(mb);
-        });
-        act.innerHTML = "";
-        act.appendChild(mainRow);
-        act.appendChild(moves);
+        const row = document.createElement("div");
+        row.className = "channel-row" + (isFocused ? " focused" : "");
+        row.dataset.key = key;
+        const info = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "channel-name";
+        title.textContent = ch.name;
+        info.append(title, meta);
+        row.append(favBtn, createLogoBadge(ch), info, watchBtn);
+        channelList.appendChild(row);
       }
-
-      if (mode === "cards") {
-        var card = document.createElement("div");
-        card.className = "kp-card";
-        card.innerHTML =
-          '<div class="kp-card-top"><div class="kp-card-top-left"><span class="index-num">' + escapeHtml(numText) + '</span></div><span class="cat-badge">' + escapeHtml(item.category) + '</span></div>' +
-          '<div class="kp-card-title">' + escapeHtml(item.title) + '</div>' +
-          '<div class="kp-card-poster-wrap">' + (safePoster ? '<img class="kp-card-poster" src="' + escapeHtml(safePoster) + '" alt="">' : '') + '</div>' +
-          '<div style="color:#94a3b8;font-size:14px;">' + escapeHtml(item.year) + (item.rating ? " • ★ " + escapeHtml(item.rating) : "") + "</div>";
-        card.querySelector(".kp-card-top-left").appendChild(infoBtn);
-        card.appendChild(act);
-        if (isCol && !sortKey && !categoryFilter) attachDragHandlers(card, idx);
-        container.appendChild(card);
-      } else {
-        var tr = document.createElement("tr");
-        tr.innerHTML =
-          '<td><div class="poster-cell-wrap"><div class="index-stack"><span class="index-num">' + escapeHtml(numText) + '</span></div>' + (safePoster ? '<img class="poster-img" src="' + escapeHtml(safePoster) + '" alt="">' : '<div class="poster-empty">—</div>') + '</div></td>' +
-          '<td class="title-cell">' + escapeHtml(item.title) + '</td>' +
-          '<td style="text-align:center">' + escapeHtml(item.year) + '</td>' +
-          '<td style="text-align:center"><span class="cat-badge">' + escapeHtml(item.category) + '</span></td>' +
-          '<td style="text-align:center">' + (item.rating ? "★ " + escapeHtml(item.rating) : "—") + '</td>' +
-          '<td></td>';
-        tr.firstChild.firstChild.firstChild.appendChild(infoBtn);
-        var mobileActions = document.createElement("span");
-        mobileActions.className = "mobile-row-actions";
-        mobileActions.appendChild(act.cloneNode(true));
-        mobileActions.appendChild(infoBtn.cloneNode(true));
-        var clonedWatch = mobileActions.querySelector(".watch-btn");
-        var clonedCol = mobileActions.querySelector(".col-btn");
-        var clonedRm = mobileActions.querySelector(".rm-btn");
-        var clonedInfo = mobileActions.querySelector(".info-btn");
-        if (clonedCol) clonedCol.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(clonedCol, item); });
-        if (clonedRm) clonedRm.addEventListener("click", function () { removeFromCol(idx); });
-        if (clonedInfo) clonedInfo.addEventListener("click", function () { openInfo(item); });
-        if (clonedWatch) { clonedWatch.href = safeHref; clonedWatch.target = "_blank"; clonedWatch.rel = "noopener noreferrer"; }
-        tr.cells[1].appendChild(mobileActions);
-        tr.lastChild.appendChild(act);
-        if (isCol && !sortKey && !categoryFilter) attachDragHandlers(tr, idx);
-        tbody.appendChild(tr);
-      }
-    });
-    out.appendChild(container);
-  }
-
-  function fetchFeed(page, append) {
-    if (isLoading) return;
-    isLoading = true;
-    if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("Загрузка...", "", 0);
-    var url = "";
-    if (feedMode === "premieres") {
-      var d = new Date();
-      d.setMonth(d.getMonth() - premieresOffset);
-      url = endpoints.premieres + "?year=" + d.getFullYear() + "&month=" + MONTHS_RU[d.getMonth()];
-    } else if (feedMode === "popular") {
-      url = endpoints.collections + "?type=TOP_POPULAR_ALL&page=" + (popularPage + page - 1);
-    } else {
-      url = endpoints.search + "?keyword=" + encodeURIComponent(lastQuery) + "&page=" + page;
     }
-
-    apiGet(url, function (data) {
-      isLoading = false;
-      if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("", "", 0);
-      var mapped = ((data && (data.items || data.films)) || []).map(mapRecord).filter(Boolean);
-      currentPage = page;
-      totalPages = feedMode === "premieres" ? 1 : (data.pagesCount || data.totalPages || 1);
-      lastTotal = data.searchFilmsCountResult || data.total || mapped.length;
-      activeView = "search";
-      categoryFilter = "";
-      sortKey = "";
-      sortDir = "";
-      lastRows = append ? lastRows.concat(mapped) : mapped;
-      renderRows(lastRows, false, lastTotal);
-    }, function (err) {
-      isLoading = false;
-      var base = fallbackRows.map(mapRecord).filter(Boolean);
-      if (base.length) {
-        lastRows = base;
-        renderRows(lastRows, false, base.length);
-      }
-      if (window.TVApp && window.TVApp.setStatus) {
-        window.TVApp.setStatus("API недоступен (" + err.message + "), показан локальный каталог.", "error", 4500);
-      }
-    }, 0);
   }
 
-  document.addEventListener("DOMContentLoaded", function () {
-    loadCatalogFallback();
-    renderMoviesViewIcons(viewMode);
-    restoreSavedCollectionOnBoot();
+  function showOsd(ch, index, total) {
+    if (!osdBadge || !osdTitle || !osdSub) return;
+    if (osdTimer) clearTimeout(osdTimer);
+    osdTitle.textContent = ch.name || "Канал";
+    osdSub.textContent = `${index + 1} / ${total} • ${ch.group || "Без папки"}`;
+    osdBadge.classList.add("visible");
+    osdTimer = setTimeout(() => { osdBadge.classList.remove("visible"); osdTimer = null; }, 3000);
+  }
 
-    if (window.TVApp && typeof window.TVApp.onProfileChange === "function") {
-      window.TVApp.onProfileChange(function (p) {
-        viewMode = p.viewMode || "list";
-        renderMoviesViewIcons(viewMode);
-        syncCollectionsUi();
-        if (activeView !== "search") {
-          var col = findCol(activeView);
-          if (col) renderRows(col.items || [], true, (col.items || []).length);
-        } else {
-          restoreSavedCollectionOnBoot();
+  function destroyPlayer() {
+    clearWaitHeartbeat();
+    if (hls) {
+      try { hls.destroy(); } catch (_) {}
+      hls = null;
+    }
+    if (!videoEl) return;
+    videoEl.pause();
+    videoEl.removeAttribute("src");
+    videoEl.innerHTML = "";
+    videoEl.load();
+  }
+
+  function isHlsUrl(url) {
+    return /\.m3u8($|\?)/i.test(url) || /\/hls\//i.test(url) || /format=m3u8/i.test(url) || /type=m3u8/i.test(url) || /m3u8/i.test(url);
+  }
+
+  function getProxyList() {
+    const list = [];
+    const cfgObj = window.TV_CONFIG || {};
+    try {
+      const saved = String(localStorage.getItem(STORAGE_CUSTOM_PROXY) || "").trim();
+      if (saved && !blockedProxies.has(saved)) list.push(saved);
+    } catch (_) {}
+    if (Array.isArray(window.MAXTV_HLS_PROXIES)) {
+      for (const p of window.MAXTV_HLS_PROXIES) {
+        const cand = String(p || "").trim();
+        if (cand && !blockedProxies.has(cand)) list.push(cand);
+      }
+    }
+    if (Array.isArray(cfgObj.hlsProxies)) {
+      for (const p of cfgObj.hlsProxies) {
+        const cand = String(p || "").trim();
+        if (cand && !blockedProxies.has(cand)) list.push(cand);
+      }
+    }
+    const single = String(window.MAXTV_HLS_PROXY || cfgObj.hlsProxy || "").trim();
+    if (single && !blockedProxies.has(single)) list.push(single);
+    if (!blockedProxies.has(DEFAULT_WORKER_PROXY)) list.push(DEFAULT_WORKER_PROXY);
+    return Array.from(new Set(list));
+  }
+
+  function getProxyPrefix() {
+    const list = getProxyList();
+    return list.length ? list[0] : "";
+  }
+
+  function applyProxyPrefix(prefix, url) {
+    if (!prefix || !url || isAlreadyProxied(url) || url.startsWith(prefix)) return url;
+    try { new URL(prefix); } catch (_) { return url; }
+    if (prefix.includes("{url}")) return prefix.replace("{url}", encodeURIComponent(url));
+    return prefix + encodeURIComponent(url);
+  }
+
+  function playWhenReady() {
+    if (!videoEl) return;
+    const p = videoEl.play();
+    if (p && typeof p.catch === "function") {
+      p.catch((err) => {
+        if (err && err.name && err.name !== "AbortError") {
+          pushPersistentLog(`play() reject: ${err.name} ${err.message || ""}`, "info");
         }
       });
     }
+  }
 
-    el("go").addEventListener("click", function () {
-      var q = (el("q").value || "").trim();
-      if (!q) {
-        if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("Введите запрос.", "error", 2500);
+  function startMobileHls(token, url) {
+    if (!videoEl || !url) return false;
+    if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
+    streamStartedAt = Date.now();
+    pushPersistentLog(`Mobile HLS -> ${url}`, "info");
+    videoEl.preload = "auto";
+    videoEl.src = url;
+    armWaitHeartbeat(token);
+    videoEl.addEventListener("loadedmetadata", () => {
+      if (token !== activeStreamToken) return;
+      playWhenReady();
+    }, { once: true });
+    playWhenReady();
+    return true;
+  }
+
+  class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
+    load(context, config, callbacks) {
+      if (context && context.url) {
+        const normalized = toDirectHttpsManifestUrl(context.url);
+        if (normalized && normalized !== context.url) {
+          context.url = normalized;
+        }
+      }
+      return super.load(context, config, callbacks);
+    }
+  }
+
+  function startPcHlsStream(token, url, chName, originalUrl, viaWorker) {
+    if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
+    if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
+    mediaRecoverTried = false;
+    streamStartedAt = Date.now();
+    pushPersistentLog(`PC HLS${viaWorker ? " (worker)" : ""} -> ${url}`, "info");
+
+    hls = new window.Hls({
+      lowLatencyMode: false,
+      backBufferLength: 30,
+      xhrSetup: function (xhr) {
+        xhr.withCredentials = false;
+      }
+    });
+    hls.loadSource(url);
+    hls.attachMedia(videoEl);
+    armWaitHeartbeat(token);
+
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (token !== activeStreamToken) return;
+      pushPersistentLog(`MANIFEST_PARSED (${Date.now() - streamStartedAt} мс)`, "ok");
+      playWhenReady();
+    });
+
+    hls.on(window.Hls.Events.ERROR, (_, data) => {
+      if (token !== activeStreamToken || !data || !data.fatal || !hls) return;
+      clearWaitHeartbeat();
+      const details = data.details || "error";
+      const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
+
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        const proxies = getProxyList();
+        if (originalUrl && proxyRetryIndex < proxies.length) {
+          const prefix = proxies[proxyRetryIndex++];
+          pushPersistentLog(`Прокси #${proxyRetryIndex} для «${chName}»`, "info");
+          startPcHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl, true);
+          return;
+        }
+        const isMixed = location.protocol === "https:" && /^http:\/\//i.test(originalUrl || "");
+        const hint = isMixed
+          ? " (HTTP-поток блокируется на HTTPS-странице)"
+          : " (сервер не отдаёт CORS; нужен прокси в TV_CONFIG.hlsProxies)";
+        setStatus(`CORS или сетевая ошибка манифеста «${chName}» (${details}${code})${hint}: ${originalUrl}`, "error", 60000);
+        try { hls.destroy(); } catch (_) {}
+        hls = null;
+      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
+        mediaRecoverTried = true;
+        try { hls.recoverMediaError(); } catch (_) {}
+      } else {
+        setStatus(`Поток «${chName}» недоступен (${details}${code}).`, "error", 60000);
+        try { hls.destroy(); } catch (_) {}
+        hls = null;
+      }
+    });
+
+    return true;
+  }
+
+  function startTvHlsStream(token, url, chName, rawUrl, viaWorker) {
+    if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
+    if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
+    mediaRecoverTried = false;
+    let levelRecoverTried = false;
+    streamStartedAt = Date.now();
+    let timeoutStreak = 0;
+    let lastReloadAt = 0;
+    pushPersistentLog(`TV HLS${viaWorker ? " (worker fallback)" : " (direct HTTPS)"} -> ${url}`, "info");
+
+    const cfg = {
+      enableWorker: false,
+      lowLatencyMode: false,
+      liveSyncDurationCount: 2,
+      liveMaxLatencyDurationCount: 5,
+      maxBufferLength: 12,
+      maxMaxBufferLength: 20,
+      backBufferLength: 8,
+      fragLoadingLoopAllowed: true,
+      manifestLoadingTimeOut: 8000,
+      manifestLoadingMaxRetry: 1,
+      manifestLoadingRetryDelay: 300,
+      levelLoadingTimeOut: 6000,
+      levelLoadingMaxRetry: 2,
+      levelLoadingRetryDelay: 300,
+      fragLoadingTimeOut: 8000,
+      fragLoadingMaxRetry: 2,
+      fragLoadingRetryDelay: 300,
+      xhrSetup: function (xhr) { xhr.withCredentials = false; }
+    };
+    if (window.Hls.DefaultConfig && window.Hls.DefaultConfig.loader) {
+      cfg.loader = DirectSegmentLoader;
+    }
+
+    hls = new window.Hls(cfg);
+    hls.loadSource(url);
+    hls.attachMedia(videoEl);
+    armWaitHeartbeat(token);
+
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (token !== activeStreamToken) return;
+      timeoutStreak = 0;
+      levelRecoverTried = false;
+      pushPersistentLog(`MANIFEST_PARSED (${Date.now() - streamStartedAt} мс)`, "ok");
+      playWhenReady();
+    });
+
+    hls.on(window.Hls.Events.FRAG_LOADED, () => {
+      timeoutStreak = 0;
+    });
+
+    hls.on(window.Hls.Events.ERROR, (_, data) => {
+      if (token !== activeStreamToken || !data || !hls) return;
+      const elapsedMs = Date.now() - streamStartedAt;
+      const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
+      const detail = `${data.details || "error"}${code} (${elapsedMs} мс, fatal=${Boolean(data.fatal)})`;
+      pushPersistentLog(`TV HLS ${data.type || "ERR"}: ${detail}`, data.fatal ? "error" : "info");
+
+      if (data.details === window.Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT || data.details === window.Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
+        timeoutStreak++;
+        const now = Date.now();
+        if (timeoutStreak >= 2 && now - lastReloadAt > 6000) {
+          lastReloadAt = now;
+          timeoutStreak = 0;
+          pushPersistentLog("TV HLS: быстрый прыжок на край эфира", "info");
+          try {
+            hls.stopLoad();
+            hls.startLoad(-1);
+          } catch (_) {}
+        }
+      }
+
+      if (!data.fatal) return;
+      clearWaitHeartbeat();
+
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
+        mediaRecoverTried = true;
+        try { hls.recoverMediaError(); } catch (_) {}
         return;
       }
-      feedMode = "search";
-      lastQuery = q;
-      fetchFeed(1, false);
-    });
 
-    el("q").addEventListener("keydown", function (ev) { if (ev.key === "Enter") el("go").click(); });
-    el("q").addEventListener("input", function () { el("clear-q").classList.toggle("visible", Boolean(el("q").value)); });
-    el("clear-q").addEventListener("click", function () { el("q").value = ""; el("clear-q").classList.remove("visible"); });
-
-    el("new-releases-btn").addEventListener("click", function () {
-      feedMode = "premieres";
-      premieresOffset = (premieresOffset + 1) % 3;
-      fetchFeed(1, false);
-    });
-
-    el("popular-btn").addEventListener("click", function () {
-      feedMode = "popular";
-      popularPage = (popularPage % 5) + 1;
-      fetchFeed(1, false);
-    });
-
-    el("view-list-btn").addEventListener("click", function () {
-      viewMode = "list";
-      renderMoviesViewIcons(viewMode);
-      var col = activeView !== "search" ? findCol(activeView) : null;
-      renderRows(col ? (col.items || []) : lastRows, Boolean(col), col ? (col.items || []).length : lastTotal);
-    });
-
-    el("view-cards-btn").addEventListener("click", function () {
-      viewMode = "cards";
-      renderMoviesViewIcons(viewMode);
-      var col = activeView !== "search" ? findCol(activeView) : null;
-      renderRows(col ? (col.items || []) : lastRows, Boolean(col), col ? (col.items || []).length : lastTotal);
-    });
-
-    el("col-trigger").addEventListener("click", function (ev) { ev.stopPropagation(); toggleColDropdown(); });
-    el("new-col-btn").addEventListener("click", function () { el("new-col-wrap").classList.toggle("open"); });
-
-    el("create-col-confirm").addEventListener("click", function () {
-      var name = (el("new-col-name").value || "").trim();
-      if (!name) return;
-      var p = getProfileSafe();
-      var cols = (p.collections || []).slice();
-      var id = "col_" + Date.now();
-      cols.push({ id: id, name: name, items: [] });
-      el("new-col-name").value = "";
-      el("new-col-wrap").classList.remove("open");
-      saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: id });
-      openCollection(id);
-    });
-
-    el("del-col-btn").addEventListener("click", function () {
-      var p = getProfileSafe();
-      var cols = (p.collections || []).filter(function (c) { return c.id !== activeView; });
-      activeView = "search";
-      categoryFilter = "";
-      sortKey = "";
-      sortDir = "";
-      saveProfileSafe({ collections: cols, viewMode: viewMode, lastCollectionId: "" });
-      if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
-        window.TVApp.saveLastState({ tab: "movies", collectionId: "" });
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && !levelRecoverTried) {
+        levelRecoverTried = true;
+        pushPersistentLog("TV HLS: сетевой сбой уровня — мягкий перезапуск загрузки", "info");
+        try {
+          hls.stopLoad();
+          hls.startLoad(-1);
+          armWaitHeartbeat(token);
+          return;
+        } catch (_) {}
       }
-      syncCollectionsUi();
-      renderRows(lastRows, false, lastTotal);
-    });
 
-    el("back-search-btn").addEventListener("click", function () {
-      activeView = "search";
-      categoryFilter = "";
-      sortKey = "";
-      sortDir = "";
-      saveProfileSafe({ collections: getCollections(), viewMode: viewMode, lastCollectionId: "" });
-      if (window.TVApp && typeof window.TVApp.saveLastState === "function") {
-        window.TVApp.saveLastState({ tab: "movies", collectionId: "" });
+      if (isHttpsPage() && !workerProxyTried && rawUrl && !viaWorker) {
+        const prefix = getProxyPrefix();
+        const proxiedUrl = applyProxyPrefix(prefix, rawUrl);
+        if (proxiedUrl && proxiedUrl !== url) {
+          workerProxyTried = true;
+          pushPersistentLog(`TV HLS: фолбэк манифеста через воркер -> ${proxiedUrl}`, "info");
+          startTvHlsStream(token, proxiedUrl, chName, rawUrl, true);
+          return;
+        }
       }
-      syncCollectionsUi();
-      renderRows(lastRows, false, lastTotal);
+
+      setStatus(`Фатальная ошибка «${chName}»: ${detail}`, "error", 60000);
+      try { hls.destroy(); } catch (_) {}
+      hls = null;
     });
 
-    el("info-modal-close").addEventListener("click", function () {
-      el("info-modal-backdrop").classList.remove("open");
-      closeColDropdown();
-    });
+    return true;
+  }
 
-    window.addEventListener("wheel", function (ev) {
-      var list = el("col-list");
-      var isListOpen = Boolean(list && list.classList.contains("open"));
-      if (!isListOpen && !pickerEl) return;
-      if (isListOpen && list.contains(ev.target)) return;
-      ev.preventDefault();
-    }, { passive: false });
+  function playChannelAt(index) {
+    if (!playQueue.length || !videoEl) return;
+    const len = playQueue.length;
+    playIndex = ((index % len) + len) % len;
+    const ch = playQueue[playIndex];
+    const token = ++activeStreamToken;
+    returnChannelKey = favKey(ch);
+    hlsFallbackTried = false;
+    mediaRecoverTried = false;
+    workerProxyTried = false;
+    proxyRetryIndex = 0;
+    showOsd(ch, playIndex, len);
+    destroyPlayer();
 
-    document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") {
-        el("info-modal-backdrop").classList.remove("open");
-        if (window.MaxTVAuth && typeof window.MaxTVAuth.closeModal === "function") window.MaxTVAuth.closeModal();
-        closeColDropdown();
-        closePicker();
+    const url = (ch.url || "").trim();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      setStatus("Некорректная ссылка потока у канала «" + (ch.name || "Канал") + "».", "error", 60000);
+      return;
+    }
+
+    const platform = detectPlaybackPlatform();
+    const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
+
+    if (platform === "mobile") {
+      const targetUrl = toDirectHttpsManifestUrl(url);
+      if (canNative) {
+        startMobileHls(token, targetUrl);
+        return;
+      }
+      if (isHlsUrl(url)) {
+        if (startTvHlsStream(token, targetUrl, ch.name || "Канал", url, false)) return;
+      }
+      videoEl.preload = "auto";
+      videoEl.src = targetUrl;
+      streamStartedAt = Date.now();
+      armWaitHeartbeat(token);
+      videoEl.addEventListener("loadedmetadata", () => {
+        if (token !== activeStreamToken) return;
+        playWhenReady();
+      }, { once: true });
+      playWhenReady();
+      return;
+    }
+
+    if (platform === "tv") {
+      const targetUrl = toDirectHttpsManifestUrl(url);
+      if (isHlsUrl(url)) {
+        if (startTvHlsStream(token, targetUrl, ch.name || "Канал", url, false)) return;
+      }
+      if (canNative) {
+        startMobileHls(token, targetUrl);
+        return;
+      }
+      videoEl.preload = "auto";
+      videoEl.src = targetUrl;
+      streamStartedAt = Date.now();
+      armWaitHeartbeat(token);
+      videoEl.addEventListener("loadedmetadata", () => {
+        if (token !== activeStreamToken) return;
+        playWhenReady();
+      }, { once: true });
+      playWhenReady();
+      return;
+    }
+
+    const proxies = getProxyList();
+    const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
+    const startUrl = isMixed && proxies.length
+      ? applyProxyPrefix(proxies[proxyRetryIndex++], url)
+      : url;
+
+    if (isHlsUrl(url) && startPcHlsStream(token, startUrl, ch.name || "Канал", url, Boolean(isMixed && proxies.length))) return;
+
+    const source = document.createElement("source");
+    source.src = startUrl;
+    if (/\.mp4($|\?)/i.test(url)) source.type = "video/mp4";
+    else if (/\.webm($|\?)/i.test(url)) source.type = "video/webm";
+    else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
+    videoEl.appendChild(source);
+    videoEl.src = startUrl;
+    streamStartedAt = Date.now();
+    armWaitHeartbeat(token);
+    videoEl.addEventListener("loadedmetadata", () => {
+      if (token !== activeStreamToken) return;
+      playWhenReady();
+    }, { once: true });
+    playWhenReady();
+  }
+
+  function openPlayer(queue, index) {
+    if (!playerStage) return;
+    ensureErrorStack();
+    returnScrollY = window.scrollY || window.pageYOffset || 0;
+    playQueue = queue.slice();
+    isPlayerOpen = true;
+    persistFolderState();
+    try { history.pushState({ maxtvPlayer: true }, "", location.href); historyPushed = true; } catch (_) { historyPushed = false; }
+    playerStage.classList.add("open");
+    playChannelAt(index);
+  }
+
+  function stepChannel(delta) {
+    if (!isPlayerOpen || !playQueue.length) return;
+    playChannelAt(playIndex + delta);
+  }
+
+  function closePlayer(fromPopState) {
+    isPlayerOpen = false;
+    activeStreamToken++;
+    if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
+    if (osdBadge) osdBadge.classList.remove("visible");
+    destroyPlayer();
+    if (playerStage) playerStage.classList.remove("open");
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl) {
+      if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+    if (!fromPopState && historyPushed) { historyPushed = false; try { history.back(); } catch (_) {} }
+    else historyPushed = false;
+    renderTree();
+    requestAnimationFrame(() => {
+      window.scrollTo(0, returnScrollY);
+      if (returnChannelKey && channelList) {
+        const target = channelList.querySelector(`[data-key="${CSS.escape(returnChannelKey)}"]`);
+        const btn = target && target.querySelector("button.primary");
+        if (btn) btn.focus({ preventScroll: true });
       }
     });
+  }
 
-    document.addEventListener("click", function (ev) {
-      if (!el("col-dropdown").contains(ev.target)) closeColDropdown();
-      if (pickerEl && !pickerEl.contains(ev.target) && !ev.target.classList.contains("col-btn")) closePicker();
+  if (playerCloseBtn) playerCloseBtn.addEventListener("click", () => closePlayer(false));
+
+  if (btnToggleErrors) {
+    btnToggleErrors.addEventListener("click", () => {
+      errorLogVisible = !errorLogVisible;
+      syncErrorStackVisibility();
     });
+  }
 
-    window.addEventListener("resize", function () {
-      if (activeView !== "search") {
-        var col = findCol(activeView);
-        if (col) renderRows(col.items || [], true, (col.items || []).length);
-      } else if (lastRows.length) {
-        renderRows(lastRows, false, lastTotal);
+  if (videoEl) {
+    videoEl.addEventListener("playing", () => {
+      clearWaitHeartbeat();
+      pushPersistentLog(`VIDEO playing (${Date.now() - streamStartedAt} мс)`, "ok");
+    });
+    videoEl.addEventListener("error", () => {
+      if (!isPlayerOpen || !playQueue.length || hls) return;
+      clearWaitHeartbeat();
+      const ch = playQueue[playIndex] || {};
+      const url = (ch.url || "").trim();
+      const targetUrl = toDirectHttpsManifestUrl(url);
+      const code = videoEl.error ? videoEl.error.code : 0;
+      pushPersistentLog(`VIDEO error code=${code}`, "error");
+
+      if (!hlsFallbackTried && isHlsUrl(url) && window.Hls && window.Hls.isSupported()) {
+        hlsFallbackTried = true;
+        const platform = detectPlaybackPlatform();
+        if (platform === "pc") {
+          startPcHlsStream(activeStreamToken, url, ch.name || "Канал", url, false);
+          return;
+        }
+        startTvHlsStream(activeStreamToken, targetUrl, ch.name || "Канал", url, false);
+        return;
       }
+
+      let msg = `VIDEO error code=${code}.`;
+      if (code === 4) msg = "Видео в поддерживаемом формате не найдено (CORS или недоступный поток).";
+      else if (code === 2) msg = "Сетевая ошибка при загрузке потока.";
+      else if (code === 3) msg = "Ошибка декодирования видеопотока.";
+      setStatus(msg, "error", 60000);
     });
+  }
+
+  if (playerStage) {
+    playerStage.addEventListener("touchstart", (e) => {
+      if (!isPlayerOpen || !e.touches || e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      touchActive = true;
+    }, { passive: true });
+
+    playerStage.addEventListener("touchend", (e) => {
+      if (!isPlayerOpen || !touchActive) return;
+      touchActive = false;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t) return;
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      if (Math.abs(dx) >= 60 && Math.abs(dx) > Math.abs(dy) * 1.4) stepChannel(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  }
+
+  window.addEventListener("popstate", () => { if (isPlayerOpen) closePlayer(true); });
+  document.addEventListener("keydown", (e) => {
+    if (!isPlayerOpen) return;
+    if (e.key === "ArrowRight" || e.key === "ChannelUp" || e.keyCode === 39 || e.keyCode === 427) { e.preventDefault(); stepChannel(1); return; }
+    if (e.key === "ArrowLeft" || e.key === "ChannelDown" || e.keyCode === 37 || e.keyCode === 428) { e.preventDefault(); stepChannel(-1); return; }
+    if (e.key === "Escape" || e.key === "Backspace" || e.key === "BrowserBack" || e.keyCode === 4 || e.keyCode === 461) { e.preventDefault(); closePlayer(false); }
   });
+
+  const btnViewList = document.getElementById("btnViewList");
+  const btnViewGrid = document.getElementById("btnViewGrid");
+  ensureChannelHeaderControls();
+
+  if (btnViewList) {
+    btnViewList.addEventListener("click", () => { viewMode = "list"; ensureChannelHeaderControls(); renderTree(); });
+  }
+  if (btnViewGrid) {
+    btnViewGrid.addEventListener("click", () => { viewMode = "grid"; ensureChannelHeaderControls(); renderTree(); });
+  }
+
+  const btnClearSource = document.getElementById("btnClearSource");
+  if (btnClearSource) btnClearSource.addEventListener("click", clearActiveSource);
+
+  const fileInput = document.getElementById("fileInput");
+  if (fileInput) {
+    fileInput.addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        registerAndActivatePlaylist(f.name, "file", parseM3U(text, "Без папки", ""), "");
+        setStatus(`Загружен плейлист: ${f.name}`, "ok", 60000);
+      } catch (err) {
+        setStatus("Ошибка чтения M3U: " + (err && err.message ? err.message : err), "error", 60000);
+      }
+      e.target.value = "";
+    });
+  }
+
+  const btnLoadUrl = document.getElementById("btnLoadUrl");
+  if (btnLoadUrl) {
+    btnLoadUrl.addEventListener("click", async () => {
+      const urlInput = document.getElementById("urlInput");
+      const url = urlInput ? urlInput.value.trim() : "";
+      if (!url) return;
+      try {
+        let resp;
+        try {
+          resp = await fetch(url);
+        } catch (netErr) {
+          const proxies = getProxyList();
+          if (!proxies.length) throw netErr;
+          let lastErr = netErr;
+          for (const prefix of proxies) {
+            try {
+              resp = await fetch(applyProxyPrefix(prefix, url));
+              lastErr = null;
+              break;
+            } catch (pErr) {
+              lastErr = pErr;
+            }
+          }
+          if (lastErr) throw lastErr;
+        }
+        const text = await resp.text();
+        registerAndActivatePlaylist(url, "url", parseM3U(text, "Без папки", url), url);
+        setStatus("Плейлист загружен.", "ok", 60000);
+      } catch (err) {
+        setStatus("Ошибка загрузки M3U (возможно CORS): " + (err && err.message ? err.message : err), "error", 60000);
+      }
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const tabEl = e.target && e.target.closest ? e.target.closest('#tab-movies, #tabMovies, [data-tab="movies"]') : null;
+    if (tabEl) {
+      closePlayer(false);
+    }
+  }, true);
+
+  const tabPairs = [
+    [["tabIptv", "tab-iptv"], "viewIptv"],
+    [["tabMovies", "tab-movies"], "viewMovies"],
+    [["tabTorrents", "tab-torrents"], "viewTorrents"]
+  ];
+  for (const [btnIds, viewId] of tabPairs) {
+    for (const btnId of btnIds) {
+      const btn = document.getElementById(btnId);
+      if (!btn) continue;
+      btn.addEventListener("click", () => {
+        if (viewId === "viewMovies") {
+          closePlayer(false);
+        }
+        if (window.TVApp && typeof window.TVApp.switchMainTab === "function") {
+          window.TVApp.switchMainTab(viewId);
+        } else {
+          for (const [ids, v] of tabPairs) {
+            const sec = document.getElementById(v);
+            if (sec) sec.classList.toggle("hidden", v !== viewId);
+            for (const id of ids) {
+              const b = document.getElementById(id);
+              if (b) b.classList.toggle("active", b === btn);
+            }
+          }
+        }
+      });
+    }
+  }
+
+  window.MaxTV.reloadUserState = loadUserState;
+  ensureErrorStack();
+  loadUserState();
 })();

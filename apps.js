@@ -7,10 +7,19 @@
   var statusTimer = null;
 
   function currentAccount() {
-    if (window.MaxTVAuth && typeof window.MaxTVAuth.getAccountLabel === "function") {
-      return window.MaxTVAuth.getAccountLabel();
+    if (window.MaxTVAuth) {
+      if (typeof window.MaxTVAuth.getAccountLabel === "function") {
+        return window.MaxTVAuth.getAccountLabel();
+      }
+      if (typeof window.MaxTVAuth.getAccount === "function") {
+        return window.MaxTVAuth.getAccount();
+      }
     }
-    return localStorage.getItem("maxtv_account_v1") || "Гость";
+    try {
+      return localStorage.getItem("maxtv_account_v1") || "Гость";
+    } catch (e) {
+      return "Гость";
+    }
   }
 
   function accountPrefix(accountName) {
@@ -72,6 +81,23 @@
     }
   }
 
+  function buildCloudPayload(snapshot, lastState, favorites, playlists) {
+    var prof = {
+      collections: Array.isArray(snapshot && snapshot.collections) ? snapshot.collections : [],
+      viewMode: snapshot && snapshot.viewMode === "cards" ? "cards" : "list",
+      lastCollectionId: snapshot && snapshot.lastCollectionId ? String(snapshot.lastCollectionId) : ""
+    };
+    return {
+      profile: prof,
+      collections: prof.collections,
+      viewMode: prof.viewMode,
+      lastCollectionId: prof.lastCollectionId,
+      lastState: lastState,
+      favorites: Array.isArray(favorites) ? favorites : [],
+      playlists: Array.isArray(playlists) ? playlists : []
+    };
+  }
+
   function saveProfile(nextProfile) {
     var curProf = getProfile();
     var snapshot = {
@@ -97,14 +123,9 @@
     }
 
     if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
-      window.MaxTVAuth.saveCloudProfile({
-        collections: snapshot.collections,
-        viewMode: snapshot.viewMode,
-        lastCollectionId: snapshot.lastCollectionId,
-        lastState: getLastState(),
-        favorites: readJsonArray(favKey()),
-        playlists: readJsonArray(playlistsKey())
-      });
+      window.MaxTVAuth.saveCloudProfile(
+        buildCloudPayload(snapshot, getLastState(), readJsonArray(favKey()), readJsonArray(playlistsKey()))
+      );
     }
     profileListeners.forEach(function (fn) {
       try { fn(snapshot); } catch (e) {}
@@ -128,14 +149,18 @@
       try { localStorage.setItem(profileKey(), JSON.stringify(prof)); } catch (e) {}
     }
     if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
-      window.MaxTVAuth.saveCloudProfile({
-        collections: prof.collections,
-        viewMode: prof.viewMode,
-        lastCollectionId: next.collectionId || prof.lastCollectionId,
-        lastState: next,
-        favorites: readJsonArray(favKey()),
-        playlists: readJsonArray(playlistsKey())
-      });
+      window.MaxTVAuth.saveCloudProfile(
+        buildCloudPayload(
+          {
+            collections: prof.collections,
+            viewMode: prof.viewMode,
+            lastCollectionId: next.collectionId || prof.lastCollectionId
+          },
+          next,
+          readJsonArray(favKey()),
+          readJsonArray(playlistsKey())
+        )
+      );
     }
     lastStateListeners.forEach(function (fn) {
       try { fn(next); } catch (e) {}
@@ -149,14 +174,9 @@
     } catch (e) {}
     var prof = getProfile();
     if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
-      window.MaxTVAuth.saveCloudProfile({
-        collections: prof.collections,
-        viewMode: prof.viewMode,
-        lastCollectionId: prof.lastCollectionId,
-        lastState: getLastState(),
-        favorites: list,
-        playlists: readJsonArray(playlistsKey())
-      });
+      window.MaxTVAuth.saveCloudProfile(
+        buildCloudPayload(prof, getLastState(), list, readJsonArray(playlistsKey()))
+      );
     }
   }
 
@@ -203,14 +223,18 @@
     try { localStorage.setItem("maxtv_account_v1", acc); } catch (e) {}
 
     var finishSync = function (cloudProfile) {
-      if (cloudProfile) {
+      var cloudProf = cloudProfile && cloudProfile.profile && typeof cloudProfile.profile === "object"
+        ? cloudProfile.profile
+        : cloudProfile;
+
+      if (cloudProf) {
         var curProf = getProfile();
         var mergedProf = {
-          collections: Array.isArray(cloudProfile.collections)
-            ? cloudProfile.collections
+          collections: Array.isArray(cloudProf.collections)
+            ? cloudProf.collections
             : curProf.collections,
-          viewMode: cloudProfile.viewMode === "cards" ? "cards" : "list",
-          lastCollectionId: cloudProfile.lastCollectionId || curProf.lastCollectionId || ""
+          viewMode: cloudProf.viewMode === "cards" ? "cards" : "list",
+          lastCollectionId: cloudProf.lastCollectionId || curProf.lastCollectionId || ""
         };
         try { localStorage.setItem(profileKey(), JSON.stringify(mergedProf)); } catch (e) {}
 
@@ -226,14 +250,9 @@
       } else if (user && acc !== "Гость") {
         var localProf = getProfile();
         if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
-          window.MaxTVAuth.saveCloudProfile({
-            collections: localProf.collections,
-            viewMode: localProf.viewMode,
-            lastCollectionId: localProf.lastCollectionId,
-            lastState: getLastState(),
-            favorites: readJsonArray(favKey()),
-            playlists: readJsonArray(playlistsKey())
-          });
+          window.MaxTVAuth.saveCloudProfile(
+            buildCloudPayload(localProf, getLastState(), readJsonArray(favKey()), readJsonArray(playlistsKey()))
+          );
         }
       }
 
@@ -253,7 +272,7 @@
     };
 
     if (user && acc !== "Гость" && window.MaxTVAuth && typeof window.MaxTVAuth.loadCloudProfile === "function") {
-      window.MaxTVAuth.loadCloudProfile().then(finishSync);
+      window.MaxTVAuth.loadCloudProfile().then(finishSync).catch(function () { finishSync(null); });
     } else {
       finishSync(null);
     }
