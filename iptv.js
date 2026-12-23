@@ -154,8 +154,23 @@
     node.classList.toggle("hidden", Boolean(hidden));
   }
 
+  function detectPlaybackPlatform() {
+    const ua = navigator.userAgent || "";
+    const isTvUa = /SmartTV|SMART-TV|Web0S|WebOS|Tizen|BRAVIA|AFT|AppleTV|HbbTV|NetCast|Viera|CrKey|GoogleTV|Android TV/i.test(ua);
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const hasTouch = (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
+      ("ontouchstart" in window) ||
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+
+    if (isTvUa) return "tv";
+    if (isMobileUa && window.innerWidth <= 680) return "mobile";
+    if (isMobileUa && !hasTouch) return "mobile";
+    if (hasTouch) return "tv";
+    return "pc";
+  }
+
   function isMobileDevice() {
-    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 680;
+    return detectPlaybackPlatform() === "mobile";
   }
 
   function isHttpsPage() {
@@ -697,11 +712,11 @@
     }
   }
 
-  function startNativeHls(token, url) {
+  function startMobileHls(token, url) {
     if (!videoEl || !url) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     streamStartedAt = Date.now();
-    pushPersistentLog(`Native HLS -> ${url}`, "info");
+    pushPersistentLog(`Mobile HLS -> ${url}`, "info");
     videoEl.preload = "auto";
     videoEl.src = url;
     armWaitHeartbeat(token);
@@ -725,12 +740,12 @@
     }
   }
 
-  function startDesktopHlsStream(token, url, chName, originalUrl) {
+  function startPcHlsStream(token, url, chName, originalUrl, viaWorker) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
     streamStartedAt = Date.now();
-    pushPersistentLog(`Desktop HLS -> ${url}`, "info");
+    pushPersistentLog(`PC HLS${viaWorker ? " (worker)" : ""} -> ${url}`, "info");
 
     hls = new window.Hls({
       lowLatencyMode: false,
@@ -750,7 +765,7 @@
     });
 
     hls.on(window.Hls.Events.ERROR, (_, data) => {
-      if (token !== activeStreamToken || !data || !hls) return;
+      if (token !== activeStreamToken || !data || !data.fatal || !hls) return;
       clearWaitHeartbeat();
       const details = data.details || "error";
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
@@ -760,7 +775,7 @@
         if (originalUrl && proxyRetryIndex < proxies.length) {
           const prefix = proxies[proxyRetryIndex++];
           pushPersistentLog(`Прокси #${proxyRetryIndex} для «${chName}»`, "info");
-          startDesktopHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl);
+          startPcHlsStream(token, applyProxyPrefix(prefix, originalUrl), chName, originalUrl, true);
           return;
         }
         const isMixed = location.protocol === "https:" && /^http:\/\//i.test(originalUrl || "");
@@ -783,32 +798,28 @@
     return true;
   }
 
-  function startHlsStream(token, url, chName, rawUrl, viaWorker) {
-    if (!isMobileDevice()) {
-      return startDesktopHlsStream(token, url, chName, rawUrl || url);
-    }
+  function startTvHlsStream(token, url, chName, rawUrl, viaWorker) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
     mediaRecoverTried = false;
     let levelRecoverTried = false;
     streamStartedAt = Date.now();
-    const mobile = isMobileDevice();
     let timeoutStreak = 0;
     let lastReloadAt = 0;
-    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
+    pushPersistentLog(`TV HLS${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
 
     const cfg = {
-      enableWorker: !mobile,
+      enableWorker: false,
       lowLatencyMode: false,
-      backBufferLength: mobile ? 10 : 30,
-      manifestLoadingTimeOut: mobile ? 14000 : 16000,
-      manifestLoadingMaxRetry: mobile ? 2 : 3,
-      manifestLoadingRetryDelay: 600,
-      levelLoadingTimeOut: mobile ? 18000 : 18000,
-      levelLoadingMaxRetry: mobile ? 5 : 5,
-      levelLoadingRetryDelay: 700,
-      fragLoadingTimeOut: mobile ? 20000 : 20000,
-      fragLoadingMaxRetry: mobile ? 4 : 4,
+      backBufferLength: 10,
+      manifestLoadingTimeOut: 12000,
+      manifestLoadingMaxRetry: 2,
+      manifestLoadingRetryDelay: 500,
+      levelLoadingTimeOut: 15000,
+      levelLoadingMaxRetry: 4,
+      levelLoadingRetryDelay: 600,
+      fragLoadingTimeOut: 18000,
+      fragLoadingMaxRetry: 4,
       fragLoadingRetryDelay: 600,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
     };
@@ -838,7 +849,7 @@
       const elapsedMs = Date.now() - streamStartedAt;
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
       const detail = `${data.details || "error"}${code} (${elapsedMs} мс, fatal=${Boolean(data.fatal)})`;
-      pushPersistentLog(`HLS ${data.type || "ERR"}: ${detail}`, data.fatal ? "error" : "info");
+      pushPersistentLog(`TV HLS ${data.type || "ERR"}: ${detail}`, data.fatal ? "error" : "info");
 
       if (data.details === window.Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT || data.details === window.Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) {
         timeoutStreak++;
@@ -846,7 +857,7 @@
         if (timeoutStreak >= 4 && now - lastReloadAt > 15000) {
           lastReloadAt = now;
           timeoutStreak = 0;
-          pushPersistentLog("Серия таймаутов — перезапуск загрузки потока", "info");
+          pushPersistentLog("TV HLS: серия таймаутов — перезапуск загрузки потока", "info");
           try {
             hls.stopLoad();
             hls.startLoad(-1);
@@ -865,7 +876,7 @@
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && !levelRecoverTried) {
         levelRecoverTried = true;
-        pushPersistentLog("Сетевой сбой уровня — мягкий перезапуск загрузки", "info");
+        pushPersistentLog("TV HLS: сетевой сбой уровня — мягкий перезапуск загрузки", "info");
         try {
           hls.stopLoad();
           hls.startLoad(-1);
@@ -879,8 +890,8 @@
         const proxiedUrl = applyProxyPrefix(prefix, rawUrl);
         if (proxiedUrl && proxiedUrl !== url) {
           workerProxyTried = true;
-          pushPersistentLog(`Повтор манифеста через воркер -> ${proxiedUrl}`, "info");
-          startHlsStream(token, proxiedUrl, chName, rawUrl, true);
+          pushPersistentLog(`TV HLS: повтор манифеста через воркер -> ${proxiedUrl}`, "info");
+          startTvHlsStream(token, proxiedUrl, chName, rawUrl, true);
           return;
         }
       }
@@ -913,22 +924,24 @@
       return;
     }
 
-    if (!isMobileDevice()) {
-      const proxies = getProxyList();
-      const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
-      const startUrl = isMixed && proxies.length
-        ? applyProxyPrefix(proxies[proxyRetryIndex++], url)
-        : url;
+    const platform = detectPlaybackPlatform();
+    const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
 
-      if (isHlsUrl(url) && startDesktopHlsStream(token, startUrl, ch.name || "Канал", url)) return;
-
-      const source = document.createElement("source");
-      source.src = startUrl;
-      if (/\.mp4($|\?)/i.test(url)) source.type = "video/mp4";
-      else if (/\.webm($|\?)/i.test(url)) source.type = "video/webm";
-      else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
-      videoEl.appendChild(source);
-      videoEl.src = startUrl;
+    if (platform === "mobile") {
+      const targetUrl = toHttpsDirect(url);
+      if (canNative) {
+        startMobileHls(token, targetUrl);
+        return;
+      }
+      if (isHlsUrl(url)) {
+        const prefix = isHttpsPage() ? getProxyPrefix() : "";
+        const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
+        const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
+        if (useWorkerNow) workerProxyTried = true;
+        if (startTvHlsStream(token, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow)) return;
+      }
+      videoEl.preload = "auto";
+      videoEl.src = targetUrl;
       streamStartedAt = Date.now();
       armWaitHeartbeat(token);
       videoEl.addEventListener("loadedmetadata", () => {
@@ -939,24 +952,46 @@
       return;
     }
 
-    const targetUrl = toHttpsDirect(url);
-    const canNative = Boolean(videoEl.canPlayType && videoEl.canPlayType("application/vnd.apple.mpegurl"));
-
-    if (canNative) {
-      startNativeHls(token, targetUrl);
+    if (platform === "tv") {
+      const targetUrl = toHttpsDirect(url);
+      if (isHlsUrl(url)) {
+        const prefix = isHttpsPage() ? getProxyPrefix() : "";
+        const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
+        const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
+        if (useWorkerNow) workerProxyTried = true;
+        if (startTvHlsStream(token, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow)) return;
+      }
+      if (canNative) {
+        startMobileHls(token, targetUrl);
+        return;
+      }
+      videoEl.preload = "auto";
+      videoEl.src = targetUrl;
+      streamStartedAt = Date.now();
+      armWaitHeartbeat(token);
+      videoEl.addEventListener("loadedmetadata", () => {
+        if (token !== activeStreamToken) return;
+        playWhenReady();
+      }, { once: true });
+      playWhenReady();
       return;
     }
 
-    if (isHlsUrl(url)) {
-      const prefix = isHttpsPage() ? getProxyPrefix() : "";
-      const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
-      const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
-      if (useWorkerNow) workerProxyTried = true;
-      if (startHlsStream(token, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow)) return;
-    }
+    const proxies = getProxyList();
+    const isMixed = location.protocol === "https:" && /^http:\/\//i.test(url);
+    const startUrl = isMixed && proxies.length
+      ? applyProxyPrefix(proxies[proxyRetryIndex++], url)
+      : url;
 
-    videoEl.preload = "auto";
-    videoEl.src = targetUrl;
+    if (isHlsUrl(url) && startPcHlsStream(token, startUrl, ch.name || "Канал", url, Boolean(isMixed && proxies.length))) return;
+
+    const source = document.createElement("source");
+    source.src = startUrl;
+    if (/\.mp4($|\?)/i.test(url)) source.type = "video/mp4";
+    else if (/\.webm($|\?)/i.test(url)) source.type = "video/webm";
+    else if (/\.ts($|\?)/i.test(url)) source.type = "video/mp2t";
+    videoEl.appendChild(source);
+    videoEl.src = startUrl;
     streamStartedAt = Date.now();
     armWaitHeartbeat(token);
     videoEl.addEventListener("loadedmetadata", () => {
@@ -1033,15 +1068,16 @@
 
       if (!hlsFallbackTried && isHlsUrl(url) && window.Hls && window.Hls.isSupported()) {
         hlsFallbackTried = true;
-        if (!isMobileDevice()) {
-          startDesktopHlsStream(activeStreamToken, url, ch.name || "Канал", url);
+        const platform = detectPlaybackPlatform();
+        if (platform === "pc") {
+          startPcHlsStream(activeStreamToken, url, ch.name || "Канал", url, false);
           return;
         }
         const prefix = isHttpsPage() ? getProxyPrefix() : "";
         const proxiedUrl = prefix ? applyProxyPrefix(prefix, url) : "";
         const useWorkerNow = Boolean(proxiedUrl && proxiedUrl !== url);
         if (useWorkerNow) workerProxyTried = true;
-        startHlsStream(activeStreamToken, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow);
+        startTvHlsStream(activeStreamToken, useWorkerNow ? proxiedUrl : targetUrl, ch.name || "Канал", url, useWorkerNow);
         return;
       }
 
