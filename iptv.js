@@ -731,7 +731,7 @@
   class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
     load(context, config, callbacks) {
       if (context && context.type === "fragment" && context.url && isAlreadyProxied(context.url)) {
-        const directFrag = toHttpsDirect(context.url);
+        const directFrag = unwrapProxiedUrl(context.url);
         if (directFrag && directFrag !== context.url) {
           context.url = directFrag;
         }
