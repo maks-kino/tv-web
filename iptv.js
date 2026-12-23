@@ -702,10 +702,10 @@
 
   class DirectSegmentLoader extends (window.Hls && window.Hls.DefaultConfig ? window.Hls.DefaultConfig.loader : Object) {
     load(context, config, callbacks) {
-      if (context && context.type === "fragment" && context.url && isAlreadyProxied(context.url)) {
-        const directFrag = toHttpsDirect(context.url);
-        if (directFrag && directFrag !== context.url) {
-          context.url = directFrag;
+      if (context && context.url && isAlreadyProxied(context.url)) {
+        const directUrl = toHttpsDirect(context.url);
+        if (directUrl && directUrl !== context.url) {
+          context.url = directUrl;
         }
       }
       return super.load(context, config, callbacks);
@@ -718,19 +718,20 @@
     mediaRecoverTried = false;
     streamStartedAt = Date.now();
     const mobile = isMobileDevice();
-    pushPersistentLog(`HLS load${viaWorker ? " (worker manifest, direct TS)" : ""} -> ${url}`, "info");
+    pushPersistentLog(`HLS load${viaWorker ? " (worker init, direct HTTPS)" : ""} -> ${url}`, "info");
 
     const cfg = {
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 10 : 30,
-      manifestLoadingTimeOut: mobile ? 4000 : 12000,
+      manifestLoadingTimeOut: mobile ? 6000 : 12000,
       manifestLoadingMaxRetry: mobile ? 0 : 1,
       manifestLoadingRetryDelay: 500,
-      levelLoadingTimeOut: mobile ? 6500 : 12000,
-      levelLoadingMaxRetry: mobile ? 1 : 2,
+      levelLoadingTimeOut: mobile ? 6000 : 12000,
+      levelLoadingMaxRetry: mobile ? 3 : 4,
+      levelLoadingRetryDelay: 500,
       fragLoadingTimeOut: mobile ? 8000 : 15000,
-      fragLoadingMaxRetry: mobile ? 1 : 2,
+      fragLoadingMaxRetry: mobile ? 2 : 3,
       fragLoadingRetryDelay: 400,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
     };
