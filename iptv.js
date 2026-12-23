@@ -692,7 +692,10 @@
       backBufferLength: mobile ? 10 : 30,
       manifestLoadingTimeOut: mobile ? 4000 : 15000,
       manifestLoadingMaxRetry: mobile ? 0 : 1,
-      fragLoadingTimeOut: mobile ? 6500 : 12000,
+      manifestLoadingRetryDelay: 700,
+      levelLoadingTimeOut: mobile ? 6500 : 20000,
+      levelLoadingMaxRetry: mobile ? 1 : 2,
+      fragLoadingTimeOut: mobile ? 6500 : 20000,
       fragLoadingMaxRetry: mobile ? 1 : 3,
       fragLoadingRetryDelay: mobile ? 400 : 800,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
@@ -729,11 +732,13 @@
         viaWorker &&
         !directFallbackTried &&
         rawUrl &&
-        (data.details === "manifestLoadTimeOut" || data.details === "manifestLoadError" || data.type === window.Hls.ErrorTypes.NETWORK_ERROR)
+        (data.details === "manifestLoadTimeOut" || data.details === "manifestLoadError" || data.details === "levelLoadTimeOut" || data.details === "fragLoadTimeOut")
       ) {
         directFallbackTried = true;
+        const prefix = getProxyPrefix();
+        if (prefix) blockedProxies.add(prefix);
         const directTarget = isHttpsPage() ? rawUrl.replace(/^http:\/\//i, "https://") : rawUrl;
-        pushPersistentLog(`Воркер не отдал манифест, пробую напрямую -> ${directTarget}`, "info");
+        pushPersistentLog(`Воркер не отдал поток, откат напрямую -> ${directTarget}`, "info");
         startHlsStream(token, directTarget, chName, rawUrl, false);
         return;
       }
@@ -755,11 +760,6 @@
           startHlsStream(token, proxiedUrl, chName, rawUrl, true);
           return;
         }
-      }
-
-      if (viaWorker) {
-        const prefix = getProxyPrefix();
-        if (prefix) blockedProxies.add(prefix);
       }
 
       setStatus(`Фатальная ошибка «${chName}»: ${detail}`, "error", 60000);
