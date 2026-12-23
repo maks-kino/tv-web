@@ -15,6 +15,7 @@
   let hlsFallbackTried = false;
   let mediaRecoverTried = false;
   let workerProxyTried = false;
+  let directFallbackTried = false;
   let activeStreamToken = 0;
   let streamStartedAt = 0;
   let waitHeartbeatTimer = null;
@@ -689,8 +690,8 @@
       enableWorker: !mobile,
       lowLatencyMode: false,
       backBufferLength: mobile ? 10 : 30,
-      manifestLoadingTimeOut: mobile ? 4000 : 10000,
-      manifestLoadingMaxRetry: 0,
+      manifestLoadingTimeOut: mobile ? 4000 : 15000,
+      manifestLoadingMaxRetry: mobile ? 0 : 1,
       fragLoadingTimeOut: mobile ? 6500 : 12000,
       fragLoadingMaxRetry: mobile ? 1 : 3,
       fragLoadingRetryDelay: mobile ? 400 : 800,
@@ -720,6 +721,20 @@
       if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
         mediaRecoverTried = true;
         try { hls.recoverMediaError(); } catch (_) {}
+        return;
+      }
+
+      if (
+        !mobile &&
+        viaWorker &&
+        !directFallbackTried &&
+        rawUrl &&
+        (data.details === "manifestLoadTimeOut" || data.details === "manifestLoadError" || data.type === window.Hls.ErrorTypes.NETWORK_ERROR)
+      ) {
+        directFallbackTried = true;
+        const directTarget = isHttpsPage() ? rawUrl.replace(/^http:\/\//i, "https://") : rawUrl;
+        pushPersistentLog(`Воркер не отдал манифест, пробую напрямую -> ${directTarget}`, "info");
+        startHlsStream(token, directTarget, chName, rawUrl, false);
         return;
       }
 
@@ -765,6 +780,7 @@
     hlsFallbackTried = false;
     mediaRecoverTried = false;
     workerProxyTried = false;
+    directFallbackTried = false;
     showOsd(ch, playIndex, len);
     destroyPlayer();
 
