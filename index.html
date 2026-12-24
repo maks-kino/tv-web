@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MaksTV</title>
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=46">
 </head>
 <body>
   <header class="app-header">
@@ -22,7 +22,6 @@
       <div class="auth-controls hidden" id="auth-user-controls">
         <button type="button" id="auth-logout-btn" class="auth-btn danger">Выйти</button>
       </div>
-      <span id="build-badge" class="build-badge" title="Номер редакции" style="display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:28px;padding:0 8px;border-radius:8px;border:1px solid rgba(255,138,43,0.55);background:rgba(255,132,31,0.16);color:#ffb36b;font-size:13px;font-weight:700;user-select:none;">42</span>
     </div>
   </header>
 
@@ -47,6 +46,20 @@
           <button type="button" id="auth-modal-cancel" class="auth-btn">Отмена</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="confirm-modal-backdrop" class="auth-modal-backdrop" aria-hidden="true">
+    <div class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+      <div class="auth-modal-head">
+        <h3 id="confirm-modal-title">Удаление коллекции</h3>
+        <button type="button" id="confirm-modal-close" class="info-close-btn" title="Закрыть">×</button>
+      </div>
+      <p id="confirm-modal-text" class="confirm-modal-text">Вы действительно хотите удалить эту коллекцию?</p>
+      <div class="auth-modal-actions">
+        <button type="button" id="confirm-modal-ok" class="auth-btn danger">Удалить</button>
+        <button type="button" id="confirm-modal-cancel" class="auth-btn">Отмена</button>
+      </div>
     </div>
   </div>
 
@@ -100,7 +113,7 @@
     <div id="iptv-container">
       <div id="uploadControls" class="col-bar">
         <input type="file" id="fileInput" accept=".m3u,.m3u8" style="display:none">
-        <button type="button" id="btnUploadFile" class="bar-action-btn" onclick="document.getElementById('fileInput').click()">Загрузить с устройства</button>
+        <button type="button" id="btnUploadFile" class="bar-action-btn">Загрузить с устройства</button>
         <input type="text" id="urlInput" class="auth-input" style="width:280px" placeholder="Ссылка на M3U / M3U8">
         <button type="button" id="btnLoadUrl" class="bar-action-btn">Загрузить по ссылке</button>
       </div>
@@ -148,7 +161,7 @@
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;">
         <div>
           <h2 id="info-modal-title" style="margin:0;"></h2>
-          <div id="info-modal-sub" style="color:#94a3b8;margin-top:4px;"></div>
+          <div id="info-modal-sub" style="color:#6ee7b7;margin-top:4px;"></div>
         </div>
         <button type="button" id="info-modal-close" class="info-close-btn">×</button>
       </div>
@@ -174,10 +187,10 @@
       document.head.appendChild(s);
     }
   </script>
-  <script src="config.js"></script>
-  <script src="auth.js"></script>
-  <script src="apps.js"></script>
-  <script src="movies.js"></script>
-  <script src="iptv.js?v=42"></script>
+  <script src="config.js?v=46"></script>
+  <script src="auth.js?v=46"></script>
+  <script src="apps.js?v=46"></script>
+  <script src="movies.js?v=46"></script>
+  <script src="iptv.js?v=46"></script>
 </body>
 </html>
