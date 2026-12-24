@@ -40,6 +40,8 @@
   var logVisible = true;
   var uploadedChannels = [];
   var uploadedSourceName = "";
+  var badgeObserverBound = false;
+  var lastShownAt = 0;
 
   function el(id) {
     return document.getElementById(id);
@@ -51,6 +53,11 @@
 
   function safeStorageSet(key, val) {
     try { window.localStorage.setItem(key, val); } catch (_) {}
+  }
+
+  function isMobileDevice() {
+    var ua = (navigator && navigator.userAgent) || "";
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
   }
 
   function currentAccountName() {
@@ -95,6 +102,93 @@
     if (window.MaxTV && typeof window.MaxTV.reloadUserState === "function") {
       try { window.MaxTV.reloadUserState(); } catch (_) {}
     }
+  }
+
+  function isLogoutElement(node) {
+    if (!node || node.nodeType !== 1) return false;
+    var id = String(node.id || "").toLowerCase();
+    var cls = String(node.className || "").toLowerCase();
+    var txt = String(node.textContent || "").trim().toLowerCase();
+    if (id.indexOf("logout") !== -1 || id.indexOf("exit") !== -1) return true;
+    if (cls.indexOf("logout") !== -1 || cls.indexOf("exit") !== -1) return true;
+    if ((node.tagName === "BUTTON" || node.tagName === "A") &&
+        (txt === "выход" || txt === "выйти" || txt.indexOf("выход") === 0 || txt.indexOf("logout") === 0 || txt.indexOf("exit") === 0)) {
+      return true;
+    }
+    return false;
+  }
+
+  function hideBadgeNode(node) {
+    if (!node || node.nodeType !== 1 || node.id === "testFileBadge") return;
+    node.style.setProperty("display", "none", "important");
+    node.setAttribute("aria-hidden", "true");
+  }
+
+  function hideLogoutTestBadge() {
+    if (!document.body) return;
+
+    var directSelectors = [
+      "#build-badge",
+      "#logoutTestBadge",
+      "#exitTestBadge",
+      "#btnLogoutTestBadge",
+      "#logoutBadge",
+      "#exitBadge",
+      "[data-test-badge]",
+      "[data-role='test-count-badge']"
+    ];
+    for (var i = 0; i < directSelectors.length; i++) {
+      var nodes = document.querySelectorAll(directSelectors[i]);
+      for (var j = 0; j < nodes.length; j++) {
+        hideBadgeNode(nodes[j]);
+      }
+    }
+
+    var all = document.querySelectorAll("button, a, div, span, label");
+    for (var idx = 0; idx < all.length; idx++) {
+      var target = all[idx];
+      if (!isLogoutElement(target)) continue;
+
+      if (target.hasAttribute("data-badge")) target.removeAttribute("data-badge");
+      if (target.hasAttribute("data-count")) target.removeAttribute("data-count");
+
+      var childBadges = target.querySelectorAll(".badge, .count, .counter, .pill, .chip, [class*='badge'], [class*='count']");
+      for (var c = 0; c < childBadges.length; c++) {
+        hideBadgeNode(childBadges[c]);
+      }
+
+      var sib = target.nextElementSibling;
+      var steps = 0;
+      while (sib && steps < 3) {
+        var sibCls = String(sib.className || "").toLowerCase();
+        var sibTxt = String(sib.textContent || "").trim();
+        if (sib.id !== "testFileBadge" &&
+            (sibCls.indexOf("badge") !== -1 || sibCls.indexOf("count") !== -1 || sibCls.indexOf("pill") !== -1 || /^\d+$/.test(sibTxt))) {
+          hideBadgeNode(sib);
+        }
+        sib = sib.nextElementSibling;
+        steps += 1;
+      }
+    }
+  }
+
+  function ensureLogoutBadgeObserver() {
+    if (badgeObserverBound || !document.body || typeof MutationObserver === "undefined") return;
+    badgeObserverBound = true;
+    var obs = new MutationObserver(function () {
+      hideLogoutTestBadge();
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+
+  function updateTestFileBadge(totalItems) {
+    hideLogoutTestBadge();
+    var badge = el("testFileBadge");
+    if (!badge) return;
+    var count = uploadedChannels.length > 0 ? uploadedChannels.length : totalItems;
+    badge.textContent = uploadedSourceName
+      ? ("Файл: " + uploadedSourceName + " • " + count)
+      : ("Тестов: " + count);
   }
 
   function formatClockMs(date) {
@@ -154,9 +248,9 @@
     if (!err) return "неизвестная ошибка видео";
     var code = err.code;
     var map = {
-      1: "MEDIA_ERR_ABORTED (загрузка прервана пользователем)",
+      1: "MEDIA_ERR_ABORTED (загрузка прервана)",
       2: "MEDIA_ERR_NETWORK (сетевой сбой при загрузке потока)",
-      3: "MEDIA_ERR_DECODE (ошибка декодирования видео/аудио)",
+      3: "MEDIA_ERR_DECODE (ошибка декодирования видео/аудио на устройстве)",
       4: "MEDIA_ERR_SRC_NOT_SUPPORTED (формат не поддерживается, CORS или поток недоступен)"
     };
     var base = map[code] || ("код " + code);
@@ -299,6 +393,11 @@
       pickFileBtn.className = "btn";
       pickFileBtn.textContent = "Файл M3U";
 
+      var fileBadge = document.createElement("span");
+      fileBadge.id = "testFileBadge";
+      fileBadge.className = "account-chip";
+      fileBadge.textContent = "Тестов: 0";
+
       var urlInput = document.createElement("input");
       urlInput.type = "text";
       urlInput.id = "testUrlInput";
@@ -347,7 +446,7 @@
       proxyInput.placeholder = DEFAULT_WORKER_PROXY;
       proxyInput.style.maxWidth = "240px";
 
-      topBar.append(fileInput, pickFileBtn, urlInput, playBtn, stopBtn, favBtn, toggleLogBtn, proxyWrap, proxyInput);
+      topBar.append(fileInput, pickFileBtn, fileBadge, urlInput, playBtn, stopBtn, favBtn, toggleLogBtn, proxyWrap, proxyInput);
 
       var logWrap = document.createElement("div");
       logWrap.id = "testLogWrap";
@@ -386,6 +485,7 @@
       video.className = "test-video";
       video.controls = true;
       video.playsInline = true;
+      video.setAttribute("webkit-playsinline", "true");
       playerBox.appendChild(video);
 
       var layout = document.createElement("div");
@@ -450,6 +550,8 @@
       host.appendChild(shell);
     }
 
+    ensureLogoutBadgeObserver();
+    hideLogoutTestBadge();
     syncLogVisibility();
     bindVideoEvents();
   }
@@ -523,6 +625,24 @@
     }
   }
 
+  function tryPlayVideo(video, contextLabel) {
+    if (!video || typeof video.play !== "function") return;
+    video.play().catch(function (err) {
+      var name = (err && err.name) || "Error";
+      var msg = (err && err.message) || String(err || "");
+      if (name === "NotAllowedError" && isMobileDevice() && !video.muted) {
+        logLine(contextLabel + ": автозапуск со звуком заблокирован на мобильном — пробую muted play()", "warn");
+        video.muted = true;
+        video.play().catch(function (err2) {
+          logLine(contextLabel + " muted play() отклонён: " + ((err2 && err2.message) || err2), "err");
+        });
+        return;
+      }
+      var lvl = name === "AbortError" ? "warn" : "err";
+      logLine(contextLabel + " play() отклонён: " + name + (msg ? " — " + msg : ""), lvl);
+    });
+  }
+
   function startTestStream(overrideUrl, label, forceProxy) {
     var urlInp = el("testUrlInput");
     var rawUrl = String(overrideUrl || (urlInp && urlInp.value) || "").trim();
@@ -552,6 +672,7 @@
       "Запуск «" + (label || "Поток") + "» | режим: " + (isHls ? "HLS" : "нативный") +
       (proxyInfo.usedProxy ? " | прокси: ВКЛ" : " | прокси: ВЫКЛ") +
       (isMixed && !proxyInfo.usedProxy ? " | HTTP на HTTPS" : "") +
+      (isMobileDevice() ? " | мобильный" : "") +
       " | URL: " + targetUrl,
       "start"
     );
@@ -559,6 +680,7 @@
     if (isHls && window.Hls && window.Hls.isSupported()) {
       var runId = streamRunId;
       var proxyFallbackTried = Boolean(forceProxy);
+      var mediaRecoveries = 0;
       hls = new window.Hls({ lowLatencyMode: false, backBufferLength: 30 });
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
@@ -566,10 +688,7 @@
         if (runId !== streamRunId) return;
         var levels = (data && Array.isArray(data.levels)) ? data.levels.length : 0;
         logLine("HLS: манифест разобран (уровней качества: " + levels + ")", "ok");
-        video.play().catch(function (err) {
-          var lvl = (err && err.name === "AbortError") ? "warn" : "err";
-          logLine("HLS play() отклонён: " + (err && err.name ? err.name + " — " : "") + (err && err.message ? err.message : err), lvl);
-        });
+        tryPlayVideo(video, "HLS");
       });
       hls.on(window.Hls.Events.ERROR, function (_, data) {
         if (runId !== streamRunId || !data) return;
@@ -586,6 +705,19 @@
             startTestStream(rawUrl, label, true);
             return;
           }
+          if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2 && hls) {
+            mediaRecoveries += 1;
+            logLine("HLS: пробую восстановить декодирование (попытка " + mediaRecoveries + "/2)", "warn");
+            try { hls.recoverMediaError(); } catch (_) {}
+            return;
+          }
+          if (video.canPlayType("application/vnd.apple.mpegurl")) {
+            logLine("HLS.js не справился — пробую нативный плеер устройства", "warn");
+            destroyHlsOnly();
+            video.src = targetUrl;
+            tryPlayVideo(video, "Нативный HLS");
+            return;
+          }
           setStatus("Ошибка HLS: " + detail, "error");
         } else {
           logLine("HLS предупреждение: " + detail, "warn");
@@ -600,10 +732,7 @@
     }
 
     video.src = targetUrl;
-    video.play().catch(function (err) {
-      var lvl = (err && err.name === "AbortError") ? "warn" : "err";
-      logLine("play() отклонён: " + (err && err.name ? err.name + " — " : "") + (err && err.message ? err.message : err), lvl);
-    });
+    tryPlayVideo(video, "Видео");
     syncFavButton();
   }
 
@@ -652,6 +781,7 @@
     var channelList = el("testChannelList");
     var colTitle = el("testColTitle");
     var logTitle = el("testLogTitle");
+    updateTestFileBadge(all.length);
     if (!folderList || !channelList) return;
 
     if (logTitle) {
@@ -790,6 +920,7 @@
             activeFolder = "__ALL__";
             logVisible = true;
             syncLogVisibility();
+            updateTestFileBadge(getAllTestItems().length);
             logLine("Загружен файл «" + f.name + "» (каналов: " + parsed.length + ")", "ok");
             setStatus("Загружено каналов из файла: " + parsed.length, "ok");
             renderTree();
@@ -867,7 +998,11 @@
         try {
           window.TVApp.registerTab("test", {
             onShow: function () {
-              logLine("Вкладка «Тест» открыта", "info");
+              var now = Date.now();
+              if (now - lastShownAt > 1500) {
+                lastShownAt = now;
+                logLine("Вкладка «Тест» открыта", "info");
+              }
               renderTree();
             },
             onHide: function () {
