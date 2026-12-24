@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   "use strict";
 
   var cfg = window.TV_CONFIG || {};
@@ -178,6 +178,15 @@
     setCollectionScrollLock(false);
   }
 
+  function positionColDropdown(list, trigger) {
+    if (!list || !trigger) return;
+    var tr = trigger.getBoundingClientRect();
+    var left = Math.max(12, Math.min(window.innerWidth - 262, tr.left));
+    var top = tr.bottom + 6;
+    list.style.left = left + "px";
+    list.style.top = top + "px";
+  }
+
   function toggleColDropdown() {
     var list = el("col-list");
     var trigger = el("col-trigger");
@@ -185,6 +194,7 @@
     syncCollectionsUi();
     var isOpen = list.classList.toggle("open");
     if (trigger) trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    if (isOpen) positionColDropdown(list, trigger);
     setCollectionScrollLock(isOpen);
   }
 
@@ -543,6 +553,73 @@
     }
   }
 
+  function buildInfoBtn(item) {
+    var infoBtn = document.createElement("button");
+    infoBtn.type = "button";
+    infoBtn.className = "info-btn";
+    infoBtn.textContent = "i";
+    infoBtn.title = "Информация";
+    infoBtn.addEventListener("click", function () { openInfo(item); });
+    return infoBtn;
+  }
+
+  function buildActionBox(item, idx, isCol, totalRows, mode) {
+    var act = document.createElement("div");
+    act.className = "kp-card-actions";
+
+    var watch = document.createElement("a");
+    watch.className = "watch-btn";
+    watch.href = sanitizeUrl(item.url);
+    watch.target = "_blank";
+    watch.rel = "noopener noreferrer";
+    watch.textContent = "Смотреть";
+
+    var alreadyInCol = !isCol && isItemInAnyCollection(item);
+
+    if (!isCol) {
+      var addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "col-btn" + (alreadyInCol ? " added" : "");
+      addBtn.disabled = alreadyInCol;
+      addBtn.title = alreadyInCol ? "Уже в коллекции" : "Добавить в коллекцию";
+      addBtn.textContent = alreadyInCol ? "✓" : "+ В коллекцию";
+      if (!alreadyInCol) {
+        addBtn.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(addBtn, item); });
+      }
+      act.appendChild(watch);
+      act.appendChild(addBtn);
+      return act;
+    }
+
+    var mainRow = document.createElement("div");
+    mainRow.className = "card-main-row";
+    var rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "rm-btn";
+    rm.textContent = "Убрать";
+    rm.addEventListener("click", function () { removeFromCol(idx); });
+    mainRow.appendChild(watch);
+    mainRow.appendChild(rm);
+
+    var moves = document.createElement("div");
+    moves.className = "reorder-bar";
+    var dirs = mode === "cards"
+      ? [["←", idx - 1], ["↑", idx - 4], ["↓", idx + 4], ["→", idx + 1]]
+      : [["↑", idx - 1], ["↓", idx + 1]];
+    dirs.forEach(function (pair) {
+      var mb = document.createElement("button");
+      mb.type = "button";
+      mb.className = "move-btn";
+      mb.textContent = pair[0];
+      mb.disabled = pair[1] < 0 || pair[1] >= totalRows;
+      mb.addEventListener("click", function () { moveInCol(idx, pair[1]); });
+      moves.appendChild(mb);
+    });
+    act.appendChild(mainRow);
+    act.appendChild(moves);
+    return act;
+  }
+
   function renderRows(rawRows, isCol, total) {
     closePicker();
     var out = el("out");
@@ -586,67 +663,6 @@
 
     rows.forEach(function (item, idx) {
       var numText = (idx + 1) + ".";
-      var watch = document.createElement("a");
-      watch.className = "watch-btn";
-      watch.href = sanitizeUrl(item.url);
-      watch.target = "_blank";
-      watch.rel = "noopener noreferrer";
-      watch.textContent = "Смотреть";
-
-      var infoBtn = document.createElement("button");
-      infoBtn.type = "button";
-      infoBtn.className = "info-btn";
-      infoBtn.textContent = "i";
-      infoBtn.title = "Информация";
-      infoBtn.addEventListener("click", function () { openInfo(item); });
-
-      var act = document.createElement("div");
-      act.className = "kp-card-actions";
-      act.appendChild(watch);
-
-      var alreadyInCol = !isCol && isItemInAnyCollection(item);
-
-      if (!isCol) {
-        var addBtn = document.createElement("button");
-        addBtn.type = "button";
-        addBtn.className = "col-btn" + (alreadyInCol ? " added" : "");
-        addBtn.disabled = alreadyInCol;
-        addBtn.title = alreadyInCol ? "Уже в коллекции" : "Добавить в коллекцию";
-        addBtn.textContent = alreadyInCol ? "✓" : "+ В коллекцию";
-        if (!alreadyInCol) {
-          addBtn.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(addBtn, item); });
-        }
-        act.appendChild(addBtn);
-      } else {
-        var mainRow = document.createElement("div");
-        mainRow.className = "card-main-row";
-        var rm = document.createElement("button");
-        rm.type = "button";
-        rm.className = "rm-btn";
-        rm.textContent = "Убрать";
-        rm.addEventListener("click", function () { removeFromCol(idx); });
-        mainRow.appendChild(watch);
-        mainRow.appendChild(rm);
-
-        var moves = document.createElement("div");
-        moves.className = "reorder-bar";
-        var dirs = mode === "cards"
-          ? [["←", idx - 1], ["↑", idx - 4], ["↓", idx + 4], ["→", idx + 1]]
-          : [["↑", idx - 1], ["↓", idx + 1]];
-        dirs.forEach(function (pair) {
-          var mb = document.createElement("button");
-          mb.type = "button";
-          mb.className = "move-btn";
-          mb.textContent = pair[0];
-          mb.disabled = pair[1] < 0 || pair[1] >= rows.length;
-          mb.addEventListener("click", function () { moveInCol(idx, pair[1]); });
-          moves.appendChild(mb);
-        });
-        act.innerHTML = "";
-        act.appendChild(mainRow);
-        act.appendChild(moves);
-      }
-
       var safePoster = sanitizeUrl(item.poster || "");
       var hasPoster = safePoster !== "#";
 
@@ -658,8 +674,8 @@
           '<div class="kp-card-title">' + escapeHtml(item.title) + '</div>' +
           '<div class="kp-card-poster-wrap">' + (hasPoster ? '<img class="kp-card-poster" src="' + escapeHtml(safePoster) + '" alt="">' : '') + '</div>' +
           '<div style="color:#94a3b8;font-size:14px;">' + escapeHtml(item.year) + (item.rating ? " • ★ " + escapeHtml(item.rating) : "") + "</div>";
-        card.querySelector(".kp-card-top-left").appendChild(infoBtn);
-        card.appendChild(act);
+        card.querySelector(".kp-card-top-left").appendChild(buildInfoBtn(item));
+        card.appendChild(buildActionBox(item, idx, isCol, rows.length, mode));
         if (isCol && !sortKey && !categoryFilter) attachDragHandlers(card, idx);
         container.appendChild(card);
       } else {
@@ -671,26 +687,15 @@
           '<td style="text-align:center"><span class="cat-badge">' + escapeHtml(item.category) + '</span></td>' +
           '<td style="text-align:center">' + (item.rating ? "★ " + escapeHtml(item.rating) : "—") + '</td>' +
           '<td></td>';
-        tr.firstChild.firstChild.firstChild.appendChild(infoBtn);
+        tr.firstChild.firstChild.firstChild.appendChild(buildInfoBtn(item));
+
         var mobileActions = document.createElement("span");
         mobileActions.className = "mobile-row-actions";
-        mobileActions.appendChild(act.cloneNode(true));
-        mobileActions.appendChild(infoBtn.cloneNode(true));
-        var clonedWatch = mobileActions.querySelector(".watch-btn");
-        var clonedCol = mobileActions.querySelector(".col-btn");
-        var clonedRm = mobileActions.querySelector(".rm-btn");
-        var clonedInfo = mobileActions.querySelector(".info-btn");
-        if (clonedCol) {
-          clonedCol.disabled = alreadyInCol;
-          if (!alreadyInCol) {
-            clonedCol.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(clonedCol, item); });
-          }
-        }
-        if (clonedRm) clonedRm.addEventListener("click", function () { removeFromCol(idx); });
-        if (clonedInfo) clonedInfo.addEventListener("click", function () { openInfo(item); });
-        if (clonedWatch) { clonedWatch.href = sanitizeUrl(item.url); clonedWatch.target = "_blank"; clonedWatch.rel = "noopener noreferrer"; }
+        mobileActions.appendChild(buildActionBox(item, idx, isCol, rows.length, mode));
+        mobileActions.appendChild(buildInfoBtn(item));
+
         tr.cells[1].appendChild(mobileActions);
-        tr.lastChild.appendChild(act);
+        tr.lastChild.appendChild(buildActionBox(item, idx, isCol, rows.length, mode));
         if (isCol && !sortKey && !categoryFilter) attachDragHandlers(tr, idx);
         tbody.appendChild(tr);
       }
@@ -850,6 +855,9 @@
     var delColBtn = el("del-col-btn");
     if (delColBtn) {
       delColBtn.addEventListener("click", function () {
+        var curCol = findCol(activeView);
+        if (!curCol) return;
+        if (!window.confirm("Точно ли хотите удалить коллекцию «" + curCol.name + "»? (Внимание: это действие необратимо)")) return;
         var p = getProfileSafe();
         var cols = (p.collections || []).filter(function (c) { return c.id !== activeView; });
         activeView = "search";
@@ -915,6 +923,9 @@
     });
 
     window.addEventListener("resize", function () {
+      var list = el("col-list");
+      var trigger = el("col-trigger");
+      if (list && list.classList.contains("open")) positionColDropdown(list, trigger);
       if (activeView !== "search") {
         var col = findCol(activeView);
         if (col) renderRows(col.items || [], true, (col.items || []).length);
@@ -922,5 +933,21 @@
         renderRows(lastRows, false, lastTotal);
       }
     });
+
+    if (window.TVApp && typeof window.TVApp.registerTab === "function") {
+      window.TVApp.registerTab("movies", {
+        onShow: function () {
+          syncCollectionsUi();
+          if (activeView !== "search") {
+            var col = findCol(activeView);
+            if (col) renderRows(col.items || [], true, (col.items || []).length);
+          }
+        },
+        onHide: function () {
+          closePicker();
+          closeColDropdown();
+        }
+      });
+    }
   });
 })();
