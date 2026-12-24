@@ -42,13 +42,19 @@
     return accountPrefix(currentAccount()) + "playlists_v1";
   }
 
+  function normalizeTab(rawTab) {
+    if (rawTab === "iptv" || rawTab === "viewIptv") return "iptv";
+    if (rawTab === "test" || rawTab === "viewTest") return "test";
+    return "movies";
+  }
+
   function getLastState() {
     try {
       var raw = localStorage.getItem(lastStateKey());
       var parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed === "object") {
         return {
-          tab: parsed.tab === "iptv" ? "iptv" : "movies",
+          tab: normalizeTab(parsed.tab),
           collectionId: parsed.collectionId || "",
           folder: parsed.folder || "__ALL__"
         };
@@ -135,7 +141,7 @@
   function saveLastState(patch) {
     var cur = getLastState();
     var next = {
-      tab: patch && patch.tab ? patch.tab : cur.tab,
+      tab: patch && patch.tab ? normalizeTab(patch.tab) : cur.tab,
       collectionId: patch && Object.prototype.hasOwnProperty.call(patch, "collectionId") ? patch.collectionId : cur.collectionId,
       folder: patch && Object.prototype.hasOwnProperty.call(patch, "folder") ? patch.folder : cur.folder
     };
@@ -181,19 +187,27 @@
   }
 
   function switchMainTab(viewId, opts) {
-    var isIptv = viewId === "viewIptv" || viewId === "iptv";
+    var activeTab = normalizeTab(viewId);
+    var isIptv = activeTab === "iptv";
+    var isTest = activeTab === "test";
+    var isMovies = !isIptv && !isTest;
+
     var moviesSection = document.getElementById("viewMovies");
     var iptvSection = document.getElementById("viewIptv");
+    var testSection = document.getElementById("viewTest");
     var tabMovies = document.getElementById("tab-movies");
     var tabIptv = document.getElementById("tab-iptv");
+    var tabTest = document.getElementById("tab-test");
 
-    if (moviesSection) moviesSection.classList.toggle("hidden", isIptv);
+    if (moviesSection) moviesSection.classList.toggle("hidden", !isMovies);
     if (iptvSection) iptvSection.classList.toggle("hidden", !isIptv);
-    if (tabMovies) tabMovies.classList.toggle("active", !isIptv);
+    if (testSection) testSection.classList.toggle("hidden", !isTest);
+    if (tabMovies) tabMovies.classList.toggle("active", isMovies);
     if (tabIptv) tabIptv.classList.toggle("active", isIptv);
+    if (tabTest) tabTest.classList.toggle("active", isTest);
 
     if (!opts || !opts.skipSave) {
-      saveLastState({ tab: isIptv ? "iptv" : "movies" });
+      saveLastState({ tab: activeTab });
     }
   }
 
@@ -260,7 +274,7 @@
         window.MaxTV.reloadUserState();
       }
       var st = getLastState();
-      switchMainTab(st.tab === "iptv" ? "viewIptv" : "viewMovies", { skipSave: true });
+      switchMainTab(st.tab, { skipSave: true });
 
       var effectiveProfile = getProfile();
       profileListeners.forEach(function (fn) {
@@ -322,10 +336,12 @@
   document.addEventListener("DOMContentLoaded", function () {
     var tabMovies = document.getElementById("tab-movies");
     var tabIptv = document.getElementById("tab-iptv");
+    var tabTest = document.getElementById("tab-test");
     if (tabMovies) tabMovies.addEventListener("click", function () { switchMainTab("viewMovies"); });
     if (tabIptv) tabIptv.addEventListener("click", function () { switchMainTab("viewIptv"); });
+    if (tabTest) tabTest.addEventListener("click", function () { switchMainTab("viewTest"); });
 
     var st = getLastState();
-    switchMainTab(st.tab === "iptv" ? "viewIptv" : "viewMovies", { skipSave: true });
+    switchMainTab(st.tab, { skipSave: true });
   });
 })();

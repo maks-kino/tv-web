@@ -1178,7 +1178,7 @@
   }
 
   document.addEventListener("click", (e) => {
-    const tabEl = e.target && e.target.closest ? e.target.closest('#tab-movies, #tabMovies, [data-tab="movies"]') : null;
+    const tabEl = e.target && e.target.closest ? e.target.closest('#tab-movies, #tabMovies, [data-tab="movies"], #tab-test, [data-tab="test"]') : null;
     if (tabEl) {
       closePlayer(false);
     }
@@ -1187,14 +1187,14 @@
   const tabPairs = [
     [["tabIptv", "tab-iptv"], "viewIptv"],
     [["tabMovies", "tab-movies"], "viewMovies"],
-    [["tabTorrents", "tab-torrents"], "viewTorrents"]
+    [["tabTest", "tab-test"], "viewTest"]
   ];
   for (const [btnIds, viewId] of tabPairs) {
     for (const btnId of btnIds) {
       const btn = document.getElementById(btnId);
       if (!btn) continue;
       btn.addEventListener("click", () => {
-        if (viewId === "viewMovies") {
+        if (viewId === "viewMovies" || viewId === "viewTest") {
           closePlayer(false);
         }
         if (window.TVApp && typeof window.TVApp.switchMainTab === "function") {
