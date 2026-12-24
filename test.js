@@ -482,13 +482,18 @@
     });
   }
 
-  function applyProxy(url) {
-    var cb = el("testProxyCheckbox");
-    if (!cb || !cb.checked) return { url: url, usedProxy: false, prefix: "" };
+  function getProxyPrefix() {
     var prefixInp = el("testProxyInput");
-    var prefix = (prefixInp && String(prefixInp.value || "").trim()) ||
+    return (prefixInp && String(prefixInp.value || "").trim()) ||
       safeStorageGet(STORAGE_CUSTOM_PROXY) ||
       DEFAULT_WORKER_PROXY;
+  }
+
+  function applyProxy(url, forceProxy) {
+    var cb = el("testProxyCheckbox");
+    var enabled = Boolean(forceProxy) || Boolean(cb && cb.checked);
+    if (!enabled) return { url: url, usedProxy: false, prefix: "" };
+    var prefix = getProxyPrefix();
     var proxied = (window.TVApp && window.TVApp.shared && typeof window.TVApp.shared.applyProxy === "function")
       ? window.TVApp.shared.applyProxy(prefix, url)
       : (prefix.indexOf("{url}") !== -1
@@ -497,12 +502,16 @@
     return { url: proxied, usedProxy: proxied !== url, prefix: prefix };
   }
 
-  function stopTestStream(reason) {
-    var hadActive = Boolean(hls) || Boolean(el("testVideo") && el("testVideo").getAttribute("src"));
+  function destroyHlsOnly() {
     if (hls) {
       try { hls.destroy(); } catch (_) {}
       hls = null;
     }
+  }
+
+  function stopTestStream(reason) {
+    var hadActive = Boolean(hls) || Boolean(el("testVideo") && el("testVideo").getAttribute("src"));
+    destroyHlsOnly();
     var video = el("testVideo");
     if (video) {
       try { video.pause(); } catch (_) {}
@@ -514,7 +523,7 @@
     }
   }
 
-  function startTestStream(overrideUrl, label) {
+  function startTestStream(overrideUrl, label, forceProxy) {
     var urlInp = el("testUrlInput");
     var rawUrl = String(overrideUrl || (urlInp && urlInp.value) || "").trim();
     var video = el("testVideo");
@@ -525,24 +534,31 @@
     }
     if (urlInp && overrideUrl) urlInp.value = overrideUrl;
 
-    stopTestStream("перезапуск");
-    streamRunId += 1;
-    streamStartedAt = Date.now();
-    lastLogAt = streamStartedAt;
+    if (!forceProxy) {
+      stopTestStream("перезапуск");
+      streamRunId += 1;
+      streamStartedAt = Date.now();
+      lastLogAt = streamStartedAt;
+    } else {
+      destroyHlsOnly();
+    }
 
-    var proxyInfo = applyProxy(rawUrl);
+    var proxyInfo = applyProxy(rawUrl, forceProxy);
     var targetUrl = proxyInfo.url;
     var isHls = /\.m3u8($|\?)/i.test(rawUrl) || /m3u8/i.test(targetUrl);
+    var isMixed = typeof location !== "undefined" && location.protocol === "https:" && /^http:\/\//i.test(rawUrl);
 
     logLine(
       "Запуск «" + (label || "Поток") + "» | режим: " + (isHls ? "HLS" : "нативный") +
       (proxyInfo.usedProxy ? " | прокси: ВКЛ" : " | прокси: ВЫКЛ") +
+      (isMixed && !proxyInfo.usedProxy ? " | HTTP на HTTPS" : "") +
       " | URL: " + targetUrl,
       "start"
     );
 
     if (isHls && window.Hls && window.Hls.isSupported()) {
       var runId = streamRunId;
+      var proxyFallbackTried = Boolean(forceProxy);
       hls = new window.Hls({ lowLatencyMode: false, backBufferLength: 30 });
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
@@ -560,7 +576,16 @@
         var code = data.response && data.response.code ? " HTTP " + data.response.code : "";
         var detail = (data.details || "error") + code;
         if (data.fatal) {
-          logLine("HLS фатальная ошибка (" + (data.type || "UNKNOWN") + "): " + detail, "err");
+          var extraHint = (data.details === "manifestLoadError" && isMixed && !proxyInfo.usedProxy)
+            ? " (возможен блок mixed content / CORS на http://)"
+            : "";
+          logLine("HLS фатальная ошибка (" + (data.type || "UNKNOWN") + "): " + detail + extraHint, "err");
+          if (data.details === "manifestLoadError" && !proxyFallbackTried && getProxyPrefix()) {
+            proxyFallbackTried = true;
+            logLine("Автоповтор манифеста через прокси...", "warn");
+            startTestStream(rawUrl, label, true);
+            return;
+          }
           setStatus("Ошибка HLS: " + detail, "error");
         } else {
           logLine("HLS предупреждение: " + detail, "warn");
@@ -701,7 +726,7 @@
       watchBtn.textContent = "Смотреть";
       watchBtn.addEventListener("click", function () {
         activeStreamKey = k;
-        startTestStream(item.url, item.name);
+        startTestStream(item.url, item.name, false);
         renderTree();
       });
 
@@ -778,7 +803,7 @@
         });
       }
 
-      if (playBtn) playBtn.addEventListener("click", function () { startTestStream(null, "Ручной ввод"); });
+      if (playBtn) playBtn.addEventListener("click", function () { startTestStream(null, "Ручной ввод", false); });
       if (stopBtn) stopBtn.addEventListener("click", function () { stopTestStream("кнопка Стоп"); });
       if (toggleLogBtn) {
         toggleLogBtn.addEventListener("click", function () {
@@ -805,7 +830,7 @@
           renderTree();
         });
         urlInp.addEventListener("keydown", function (e) {
-          if (e.key === "Enter") startTestStream(null, "Enter");
+          if (e.key === "Enter") startTestStream(null, "Enter", false);
         });
       }
       if (searchInp) {
