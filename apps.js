@@ -1,16 +1,10 @@
 (function () {
   "use strict";
 
-  var cfg = window.TV_CONFIG || {};
-  var storageCfg = cfg.storage || {};
-  var ACCOUNT_KEY = storageCfg.account || "maxtv_account_v1";
-
   var profileListeners = [];
   var lastStateListeners = [];
   var authListeners = [];
-  var tabControllers = Object.create(null);
   var statusTimer = null;
-  var activeTabId = "movies";
 
   function currentAccount() {
     if (window.MaxTVAuth) {
@@ -22,7 +16,7 @@
       }
     }
     try {
-      return localStorage.getItem(ACCOUNT_KEY) || "Гость";
+      return localStorage.getItem("maxtv_account_v1") || "Гость";
     } catch (e) {
       return "Гость";
     }
@@ -32,51 +26,35 @@
     return "maxtv_" + encodeURIComponent(String(accountName || "Гость")) + "_";
   }
 
-  function profileKey() { return accountPrefix(currentAccount()) + "profile_v1"; }
-  function lastStateKey() { return accountPrefix(currentAccount()) + "last_state_v1"; }
-  function favKey() { return accountPrefix(currentAccount()) + "fav_v1"; }
-  function playlistsKey() { return accountPrefix(currentAccount()) + "playlists_v1"; }
-
-  function getTabsConfig() {
-    var list = Array.isArray(cfg.tabs) && cfg.tabs.length ? cfg.tabs : [
-      { id: "movies", label: "Фильмы и сериалы", tabId: "tab-movies", viewId: "viewMovies", enabled: true },
-      { id: "iptv", label: "IPTV", tabId: "tab-iptv", viewId: "viewIptv", enabled: true },
-      { id: "test", label: "Тест", tabId: "tab-test", viewId: "viewTest", enabled: true }
-    ];
-    return list.filter(function (t) { return t && t.enabled !== false; });
+  function profileKey() {
+    return accountPrefix(currentAccount()) + "profile_v1";
   }
 
-  function findTabConfig(tabOrViewId) {
-    var tabs = getTabsConfig();
-    var target = String(tabOrViewId || "").replace(/^view/i, "").toLowerCase();
-    for (var i = 0; i < tabs.length; i++) {
-      var t = tabs[i];
-      if (
-        String(t.id).toLowerCase() === target ||
-        String(t.viewId).toLowerCase() === String(tabOrViewId || "").toLowerCase() ||
-        String(t.tabId).toLowerCase() === String(tabOrViewId || "").toLowerCase()
-      ) {
-        return t;
-      }
-    }
-    return tabs[0];
+  function lastStateKey() {
+    return accountPrefix(currentAccount()) + "last_state_v1";
+  }
+
+  function favKey() {
+    return accountPrefix(currentAccount()) + "fav_v1";
+  }
+
+  function playlistsKey() {
+    return accountPrefix(currentAccount()) + "playlists_v1";
   }
 
   function getLastState() {
-    var validIds = getTabsConfig().map(function (t) { return t.id; });
     try {
       var raw = localStorage.getItem(lastStateKey());
       var parsed = raw ? JSON.parse(raw) : null;
       if (parsed && typeof parsed === "object") {
-        var tab = validIds.indexOf(parsed.tab) >= 0 ? parsed.tab : (validIds[0] || "movies");
         return {
-          tab: tab,
+          tab: parsed.tab === "iptv" ? "iptv" : "movies",
           collectionId: parsed.collectionId || "",
           folder: parsed.folder || "__ALL__"
         };
       }
     } catch (e) {}
-    return { tab: validIds[0] || "movies", collectionId: "", folder: "__ALL__" };
+    return { tab: "movies", collectionId: "", folder: "__ALL__" };
   }
 
   function getProfile() {
@@ -129,7 +107,9 @@
         ? String(nextProfile.lastCollectionId || "")
         : curProf.lastCollectionId
     };
-    try { localStorage.setItem(profileKey(), JSON.stringify(snapshot)); } catch (e) {}
+    try {
+      localStorage.setItem(profileKey(), JSON.stringify(snapshot));
+    } catch (e) {}
 
     var curState = getLastState();
     if (snapshot.lastCollectionId !== curState.collectionId) {
@@ -147,7 +127,9 @@
         buildCloudPayload(snapshot, getLastState(), readJsonArray(favKey()), readJsonArray(playlistsKey()))
       );
     }
-    profileListeners.forEach(function (fn) { try { fn(snapshot); } catch (e) {} });
+    profileListeners.forEach(function (fn) {
+      try { fn(snapshot); } catch (e) {}
+    });
   }
 
   function saveLastState(patch) {
@@ -157,7 +139,9 @@
       collectionId: patch && Object.prototype.hasOwnProperty.call(patch, "collectionId") ? patch.collectionId : cur.collectionId,
       folder: patch && Object.prototype.hasOwnProperty.call(patch, "folder") ? patch.folder : cur.folder
     };
-    try { localStorage.setItem(lastStateKey(), JSON.stringify(next)); } catch (e) {}
+    try {
+      localStorage.setItem(lastStateKey(), JSON.stringify(next));
+    } catch (e) {}
 
     var prof = getProfile();
     if (next.collectionId && prof.lastCollectionId !== next.collectionId) {
@@ -178,12 +162,16 @@
         )
       );
     }
-    lastStateListeners.forEach(function (fn) { try { fn(next); } catch (e) {} });
+    lastStateListeners.forEach(function (fn) {
+      try { fn(next); } catch (e) {}
+    });
   }
 
   function syncFavoritesToCloud(favoritesList) {
     var list = Array.isArray(favoritesList) ? favoritesList : [];
-    try { localStorage.setItem(favKey(), JSON.stringify(list)); } catch (e) {}
+    try {
+      localStorage.setItem(favKey(), JSON.stringify(list));
+    } catch (e) {}
     var prof = getProfile();
     if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
       window.MaxTVAuth.saveCloudProfile(
@@ -192,37 +180,20 @@
     }
   }
 
-  function registerTab(tabId, hooks) {
-    tabControllers[tabId] = hooks || {};
-    if (activeTabId === tabId && hooks && typeof hooks.onShow === "function") {
-      try { hooks.onShow(); } catch (e) {}
-    }
-  }
+  function switchMainTab(viewId, opts) {
+    var isIptv = viewId === "viewIptv" || viewId === "iptv";
+    var moviesSection = document.getElementById("viewMovies");
+    var iptvSection = document.getElementById("viewIptv");
+    var tabMovies = document.getElementById("tab-movies");
+    var tabIptv = document.getElementById("tab-iptv");
 
-  function switchMainTab(viewOrTabId, opts) {
-    var targetCfg = findTabConfig(viewOrTabId);
-    var tabs = getTabsConfig();
-    var prevTabId = activeTabId;
-    activeTabId = targetCfg.id;
-
-    if (prevTabId && prevTabId !== targetCfg.id && tabControllers[prevTabId] && typeof tabControllers[prevTabId].onHide === "function") {
-      try { tabControllers[prevTabId].onHide(); } catch (e) {}
-    }
-
-    tabs.forEach(function (t) {
-      var sec = document.getElementById(t.viewId);
-      var btn = document.getElementById(t.tabId);
-      var isTarget = t.id === targetCfg.id;
-      if (sec) sec.classList.toggle("hidden", !isTarget);
-      if (btn) btn.classList.toggle("active", isTarget);
-    });
-
-    if (tabControllers[targetCfg.id] && typeof tabControllers[targetCfg.id].onShow === "function") {
-      try { tabControllers[targetCfg.id].onShow(); } catch (e) {}
-    }
+    if (moviesSection) moviesSection.classList.toggle("hidden", isIptv);
+    if (iptvSection) iptvSection.classList.toggle("hidden", !isIptv);
+    if (tabMovies) tabMovies.classList.toggle("active", !isIptv);
+    if (tabIptv) tabIptv.classList.toggle("active", isIptv);
 
     if (!opts || !opts.skipSave) {
-      saveLastState({ tab: targetCfg.id });
+      saveLastState({ tab: isIptv ? "iptv" : "movies" });
     }
   }
 
@@ -241,13 +212,15 @@
     banner.textContent = text;
     banner.className = "status-banner visible" + (type ? (" " + type) : "");
     if (timeoutMs && timeoutMs > 0) {
-      statusTimer = setTimeout(function () { setStatus("", "", 0); }, timeoutMs);
+      statusTimer = setTimeout(function () {
+        setStatus("", "", 0);
+      }, timeoutMs);
     }
   }
 
   function onFirebaseAuthStateChanged(user) {
     var acc = currentAccount();
-    try { localStorage.setItem(ACCOUNT_KEY, acc); } catch (e) {}
+    try { localStorage.setItem("maxtv_account_v1", acc); } catch (e) {}
 
     var finishSync = function (cloudProfile) {
       var cloudProf = cloudProfile && cloudProfile.profile && typeof cloudProfile.profile === "object"
@@ -257,11 +230,14 @@
       if (cloudProf) {
         var curProf = getProfile();
         var mergedProf = {
-          collections: Array.isArray(cloudProf.collections) ? cloudProf.collections : curProf.collections,
+          collections: Array.isArray(cloudProf.collections)
+            ? cloudProf.collections
+            : curProf.collections,
           viewMode: cloudProf.viewMode === "cards" ? "cards" : "list",
           lastCollectionId: cloudProf.lastCollectionId || curProf.lastCollectionId || ""
         };
         try { localStorage.setItem(profileKey(), JSON.stringify(mergedProf)); } catch (e) {}
+
         if (cloudProfile.lastState && typeof cloudProfile.lastState === "object") {
           try { localStorage.setItem(lastStateKey(), JSON.stringify(cloudProfile.lastState)); } catch (e) {}
         }
@@ -284,11 +260,15 @@
         window.MaxTV.reloadUserState();
       }
       var st = getLastState();
-      switchMainTab(st.tab, { skipSave: true });
+      switchMainTab(st.tab === "iptv" ? "viewIptv" : "viewMovies", { skipSave: true });
 
       var effectiveProfile = getProfile();
-      profileListeners.forEach(function (fn) { try { fn(effectiveProfile); } catch (e) {} });
-      authListeners.forEach(function (fn) { try { fn(user); } catch (e) {} });
+      profileListeners.forEach(function (fn) {
+        try { fn(effectiveProfile); } catch (e) {}
+      });
+      authListeners.forEach(function (fn) {
+        try { fn(user); } catch (e) {}
+      });
     };
 
     if (user && acc !== "Гость" && window.MaxTVAuth && typeof window.MaxTVAuth.loadCloudProfile === "function") {
@@ -321,59 +301,6 @@
     return moved;
   }
 
-  var shared = {
-    isMixedContent: function (url) {
-      return typeof location !== "undefined" && location.protocol === "https:" && /^http:\/\//i.test(String(url || ""));
-    },
-    applyProxy: function (prefix, url) {
-      if (!prefix || !url) return url;
-      if (/workers\.dev\/\?url=/i.test(url)) return url;
-      return prefix.indexOf("{url}") >= 0
-        ? prefix.replace("{url}", encodeURIComponent(url))
-        : prefix + encodeURIComponent(url);
-    },
-    parseM3U: function (text, fallbackGroup, baseUrl) {
-      var lines = String(text || "").split(/\r?\n/);
-      var out = [];
-      var cur = null;
-      for (var i = 0; i < lines.length; i++) {
-        var line = lines[i].trim();
-        if (!line || line.indexOf("#EXTM3U") === 0) continue;
-        if (line.indexOf("#EXTINF:") === 0) {
-          var gm = line.match(/group-title="([^"]*)"/i);
-          var lm = line.match(/tvg-logo="([^"]*)"/i);
-          var tm = line.match(/tvg-id="([^"]*)"/i);
-          var comma = line.lastIndexOf(",");
-          var rawLogo = lm ? lm[1].trim() : "";
-          var logo = rawLogo;
-          if (rawLogo && baseUrl) {
-            try { logo = new URL(rawLogo, baseUrl).href; } catch (e) {}
-          }
-          var rawTvgId = tm ? tm[1].trim() : "";
-          cur = {
-            tvgId: rawTvgId === "0" ? "" : rawTvgId,
-            name: comma >= 0 ? line.slice(comma + 1).trim() : "Канал",
-            group: (gm && gm[1].trim()) || fallbackGroup || "Без папки",
-            url: "",
-            logo: logo
-          };
-        } else if (line.charAt(0) !== "#" && cur) {
-          if (baseUrl) {
-            try { cur.url = new URL(line, baseUrl).href; } catch (e) { cur.url = line; }
-          } else {
-            cur.url = line;
-          }
-          out.push(cur);
-          cur = null;
-        }
-      }
-      return out;
-    },
-    formatTime: function () {
-      return new Date().toTimeString().slice(0, 8);
-    }
-  };
-
   window.MaxTV = window.MaxTV || {};
   window.MaxTV.getAccount = currentAccount;
 
@@ -383,32 +310,22 @@
     getLastState: getLastState,
     saveLastState: saveLastState,
     syncFavoritesToCloud: syncFavoritesToCloud,
-    registerTab: registerTab,
     switchMainTab: switchMainTab,
     setStatus: setStatus,
     migrateAccountData: migrateAccountData,
     onFirebaseAuthStateChanged: onFirebaseAuthStateChanged,
     onProfileChange: function (fn) { profileListeners.push(fn); },
     onLastStateChange: function (fn) { lastStateListeners.push(fn); },
-    onAuthChange: function (fn) { authListeners.push(fn); },
-    shared: shared
+    onAuthChange: function (fn) { authListeners.push(fn); }
   };
 
   document.addEventListener("DOMContentLoaded", function () {
-    var badge = document.getElementById("build-badge");
-    if (badge && cfg.build !== undefined) badge.textContent = String(cfg.build);
-
-    var tabs = getTabsConfig();
-    tabs.forEach(function (t) {
-      var btn = document.getElementById(t.tabId);
-      if (btn) {
-        btn.dataset.tab = t.id;
-        btn.dataset.view = t.viewId;
-        btn.addEventListener("click", function () { switchMainTab(t.id); });
-      }
-    });
+    var tabMovies = document.getElementById("tab-movies");
+    var tabIptv = document.getElementById("tab-iptv");
+    if (tabMovies) tabMovies.addEventListener("click", function () { switchMainTab("viewMovies"); });
+    if (tabIptv) tabIptv.addEventListener("click", function () { switchMainTab("viewIptv"); });
 
     var st = getLastState();
-    switchMainTab(st.tab, { skipSave: true });
+    switchMainTab(st.tab === "iptv" ? "viewIptv" : "viewMovies", { skipSave: true });
   });
 })();

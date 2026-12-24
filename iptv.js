@@ -1,9 +1,7 @@
 (function () {
-  var cfg = window.TV_CONFIG || {};
-  var storageCfg = cfg.storage || {};
-  var STORAGE_ACCOUNT = storageCfg.account || "maxtv_account_v1";
-  var STORAGE_CUSTOM_PROXY = storageCfg.customProxy || "maxtv_hls_proxy_v1";
-  var DEFAULT_WORKER_PROXY = cfg.hlsProxy || "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
+  const STORAGE_ACCOUNT = "maxtv_account_v1";
+  const STORAGE_CUSTOM_PROXY = "maxtv_hls_proxy_v1";
+  const DEFAULT_WORKER_PROXY = "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
 
   let account = localStorage.getItem(STORAGE_ACCOUNT) || "Гость";
   let channels = [];
@@ -16,7 +14,6 @@
   let hls = null;
   let hlsFallbackTried = false;
   let mediaRecoverTried = false;
-  let fragParseProxyTried = false;
   let workerProxyTried = false;
   let proxyRetryIndex = 0;
   let activeStreamToken = 0;
@@ -54,17 +51,6 @@
   const osdTitle = document.getElementById("osdTitle");
   const osdSub = document.getElementById("osdSub");
   const videoEl = document.getElementById("videoEl");
-
-  function dockPlayerToTop() {
-    const viewIptv = document.getElementById("viewIptv");
-    const container = document.getElementById("iptv-container");
-    if (!playerStage || !viewIptv) return;
-    if (container && container.parentNode === viewIptv) {
-      viewIptv.insertBefore(playerStage, container);
-    } else if (playerStage.parentNode !== viewIptv) {
-      viewIptv.prepend(playerStage);
-    }
-  }
 
   function syncErrorStackVisibility() {
     const pageStack = document.getElementById("iptvPageErrorStack");
@@ -406,11 +392,39 @@
     }
   }
 
+  function extractAttr(line, name) {
+    const m = line.match(new RegExp(`${name}="([^"]*)"`, "i"));
+    return m ? m[1].trim() : "";
+  }
+
+  function resolveUrl(rawUrl, baseUrl) {
+    if (!rawUrl) return "";
+    if (!baseUrl) return rawUrl;
+    try { return new URL(rawUrl, baseUrl).href; } catch (_) { return rawUrl; }
+  }
+
   function parseM3U(text, fallbackGroup, baseUrl) {
-    if (window.TVApp && window.TVApp.shared && typeof window.TVApp.shared.parseM3U === "function") {
-      return window.TVApp.shared.parseM3U(text, fallbackGroup, baseUrl);
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    let cur = null;
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#EXTM3U")) continue;
+      if (line.startsWith("#EXTINF:")) {
+        const group = extractAttr(line, "group-title") || fallbackGroup || "Без папки";
+        const logo = resolveUrl(extractAttr(line, "tvg-logo"), baseUrl);
+        const rawTvgId = extractAttr(line, "tvg-id");
+        const tvgId = rawTvgId === "0" ? "" : rawTvgId;
+        const idx = line.lastIndexOf(",");
+        const name = idx >= 0 ? line.slice(idx + 1).trim() : "Канал";
+        cur = { tvgId, name, group, url: "", logo };
+      } else if (!line.startsWith("#") && cur) {
+        cur.url = line;
+        out.push(cur);
+        cur = null;
+      }
     }
-    return [];
+    return out;
   }
 
   function registerAndActivatePlaylist(name, sourceType, list, url) {
@@ -686,9 +700,6 @@
   function applyProxyPrefix(prefix, url) {
     if (!prefix || !url || isAlreadyProxied(url) || url.startsWith(prefix)) return url;
     try { new URL(prefix); } catch (_) { return url; }
-    if (window.TVApp && window.TVApp.shared && typeof window.TVApp.shared.applyProxy === "function") {
-      return window.TVApp.shared.applyProxy(prefix, url);
-    }
     if (prefix.includes("{url}")) return prefix.replace("{url}", encodeURIComponent(url));
     return prefix + encodeURIComponent(url);
   }
@@ -698,12 +709,9 @@
     const p = videoEl.play();
     if (p && typeof p.catch === "function") {
       p.catch((err) => {
-        if (!err || !err.name) return;
-        if (err.name === "AbortError") {
-          pushPersistentLog("play(): загрузка прервана при переключении канала", "info");
-          return;
+        if (err && err.name && err.name !== "AbortError") {
+          pushPersistentLog(`play() reject: ${err.name} ${err.message || ""}`, "info");
         }
-        pushPersistentLog(`play() reject: ${err.name} ${err.message || ""}`, "info");
       });
     }
   }
@@ -736,17 +744,6 @@
     }
   }
 
-  function tryFragParseFallback(token, chName, rawUrl, isTvMode) {
-    if (fragParseProxyTried || !rawUrl) return false;
-    const prefix = getProxyPrefix();
-    const proxied = applyProxyPrefix(prefix, rawUrl);
-    if (!proxied || proxied === rawUrl) return false;
-    fragParseProxyTried = true;
-    pushPersistentLog(`fragParsingError -> повтор через прокси для «${chName}»`, "info");
-    if (isTvMode) return startTvHlsStream(token, proxied, chName, rawUrl, true);
-    return startPcHlsStream(token, proxied, chName, rawUrl, true);
-  }
-
   function startPcHlsStream(token, url, chName, originalUrl, viaWorker) {
     if (!window.Hls || !window.Hls.isSupported() || !videoEl) return false;
     if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
@@ -772,20 +769,10 @@
     });
 
     hls.on(window.Hls.Events.ERROR, (_, data) => {
-      if (token !== activeStreamToken || !data || !hls) return;
-      const details = data.details || "error";
-      if (!data.fatal) {
-        if (details === "fragParsingError") {
-          pushPersistentLog("HLS WARN fragParsingError", "info");
-        }
-        return;
-      }
+      if (token !== activeStreamToken || !data || !data.fatal || !hls) return;
       clearWaitHeartbeat();
+      const details = data.details || "error";
       const code = data.response && data.response.code ? ` HTTP ${data.response.code}` : "";
-
-      if (details === "fragParsingError" && tryFragParseFallback(token, chName, originalUrl, false)) {
-        return;
-      }
 
       if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
         const proxies = getProxyList();
@@ -825,7 +812,7 @@
     let lastReloadAt = 0;
     pushPersistentLog(`TV HLS${viaWorker ? " (worker fallback)" : " (direct HTTPS)"} -> ${url}`, "info");
 
-    const hlsCfg = {
+    const cfg = {
       enableWorker: false,
       lowLatencyMode: false,
       liveSyncDurationCount: 2,
@@ -845,11 +832,11 @@
       fragLoadingRetryDelay: 300,
       xhrSetup: function (xhr) { xhr.withCredentials = false; }
     };
-    if (!viaWorker && window.Hls.DefaultConfig && window.Hls.DefaultConfig.loader) {
-      hlsCfg.loader = DirectSegmentLoader;
+    if (window.Hls.DefaultConfig && window.Hls.DefaultConfig.loader) {
+      cfg.loader = DirectSegmentLoader;
     }
 
-    hls = new window.Hls(hlsCfg);
+    hls = new window.Hls(cfg);
     hls.loadSource(url);
     hls.attachMedia(videoEl);
     armWaitHeartbeat(token);
@@ -889,10 +876,6 @@
 
       if (!data.fatal) return;
       clearWaitHeartbeat();
-
-      if (data.details === "fragParsingError" && !viaWorker && tryFragParseFallback(token, chName, rawUrl, true)) {
-        return;
-      }
 
       if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecoverTried) {
         mediaRecoverTried = true;
@@ -939,7 +922,6 @@
     returnChannelKey = favKey(ch);
     hlsFallbackTried = false;
     mediaRecoverTried = false;
-    fragParseProxyTried = false;
     workerProxyTried = false;
     proxyRetryIndex = 0;
     showOsd(ch, playIndex, len);
@@ -1022,7 +1004,6 @@
 
   function openPlayer(queue, index) {
     if (!playerStage) return;
-    dockPlayerToTop();
     ensureErrorStack();
     returnScrollY = window.scrollY || window.pageYOffset || 0;
     playQueue = queue.slice();
@@ -1132,12 +1113,6 @@
     if (e.key === "Escape" || e.key === "Backspace" || e.key === "BrowserBack" || e.keyCode === 4 || e.keyCode === 461) { e.preventDefault(); closePlayer(false); }
   });
 
-  const btnUploadFile = document.getElementById("btnUploadFile");
-  const fileInput = document.getElementById("fileInput");
-  if (btnUploadFile && fileInput) {
-    btnUploadFile.addEventListener("click", () => fileInput.click());
-  }
-
   const btnViewList = document.getElementById("btnViewList");
   const btnViewGrid = document.getElementById("btnViewGrid");
   ensureChannelHeaderControls();
@@ -1152,6 +1127,7 @@
   const btnClearSource = document.getElementById("btnClearSource");
   if (btnClearSource) btnClearSource.addEventListener("click", clearActiveSource);
 
+  const fileInput = document.getElementById("fileInput");
   if (fileInput) {
     fileInput.addEventListener("change", async (e) => {
       const f = e.target.files && e.target.files[0];
@@ -1201,11 +1177,40 @@
     });
   }
 
-  if (window.TVApp && typeof window.TVApp.registerTab === "function") {
-    window.TVApp.registerTab("iptv", {
-      onShow: function () { ensureChannelHeaderControls(); renderTree(true); },
-      onHide: function () { closePlayer(false); }
-    });
+  document.addEventListener("click", (e) => {
+    const tabEl = e.target && e.target.closest ? e.target.closest('#tab-movies, #tabMovies, [data-tab="movies"]') : null;
+    if (tabEl) {
+      closePlayer(false);
+    }
+  }, true);
+
+  const tabPairs = [
+    [["tabIptv", "tab-iptv"], "viewIptv"],
+    [["tabMovies", "tab-movies"], "viewMovies"],
+    [["tabTorrents", "tab-torrents"], "viewTorrents"]
+  ];
+  for (const [btnIds, viewId] of tabPairs) {
+    for (const btnId of btnIds) {
+      const btn = document.getElementById(btnId);
+      if (!btn) continue;
+      btn.addEventListener("click", () => {
+        if (viewId === "viewMovies") {
+          closePlayer(false);
+        }
+        if (window.TVApp && typeof window.TVApp.switchMainTab === "function") {
+          window.TVApp.switchMainTab(viewId);
+        } else {
+          for (const [ids, v] of tabPairs) {
+            const sec = document.getElementById(v);
+            if (sec) sec.classList.toggle("hidden", v !== viewId);
+            for (const id of ids) {
+              const b = document.getElementById(id);
+              if (b) b.classList.toggle("active", b === btn);
+            }
+          }
+        }
+      });
+    }
   }
 
   window.MaxTV.reloadUserState = loadUserState;

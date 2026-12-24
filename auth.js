@@ -3,10 +3,8 @@
 
   var cfg = window.TV_CONFIG || {};
   var firebaseCfg = cfg.firebase || null;
-  var storageCfg = cfg.storage || {};
-  var authStorage = storageCfg.auth || {};
+  var authStorage = (cfg.storage && cfg.storage.auth) || {};
 
-  var STORAGE_ACCOUNT = storageCfg.account || "maxtv_account_v1";
   var STORAGE_LOCAL_USERS = authStorage.localUsers || "maxtv_local_users_v1";
   var STORAGE_LOCAL_LOGIN = authStorage.localLogin || "maxtv_local_login_v1";
 
@@ -49,10 +47,10 @@
     try {
       if (localLogin) {
         localStorage.setItem(STORAGE_LOCAL_LOGIN, localLogin);
-        localStorage.setItem(STORAGE_ACCOUNT, localLogin);
+        localStorage.setItem("maxtv_account_v1", localLogin);
       } else {
         localStorage.removeItem(STORAGE_LOCAL_LOGIN);
-        localStorage.setItem(STORAGE_ACCOUNT, "Гость");
+        localStorage.setItem("maxtv_account_v1", "Гость");
       }
     } catch (e) {}
   }
