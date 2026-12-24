@@ -6,6 +6,9 @@
   var STORAGE_CUSTOM_PROXY = storageCfg.customProxy || "maxtv_hls_proxy_v1";
   var DEFAULT_WORKER_PROXY = cfg.hlsProxy || "https://black-union-8272.sidorenko-maks.workers.dev/?url=";
 
+  var PROBE_TIMEOUT_MS = 2200;
+  var START_WATCHDOG_MS = 4500;
+
   var DEFAULT_TEST_STREAMS = [
     {
       name: "Apple BipBop HLS",
@@ -42,6 +45,7 @@
   var uploadedSourceName = "";
   var badgeObserverBound = false;
   var lastShownAt = 0;
+  var startWatchdogTimer = null;
 
   function el(id) {
     return document.getElementById(id);
@@ -263,6 +267,13 @@
     }
   }
 
+  function clearStartWatchdog() {
+    if (startWatchdogTimer) {
+      clearTimeout(startWatchdogTimer);
+      startWatchdogTimer = null;
+    }
+  }
+
   function parseM3UFallback(text) {
     var lines = String(text || "").split(/\r?\n/);
     var list = [];
@@ -439,6 +450,17 @@
       proxyCb.id = "testProxyCheckbox";
       proxyWrap.append(proxyCb, document.createTextNode("Прокси"));
 
+      var fallbackWrap = document.createElement("label");
+      fallbackWrap.className = "account-chip";
+      fallbackWrap.style.display = "inline-flex";
+      fallbackWrap.style.alignItems = "center";
+      fallbackWrap.style.gap = "6px";
+      var fallbackCb = document.createElement("input");
+      fallbackCb.type = "checkbox";
+      fallbackCb.id = "testFallbackDirectCheckbox";
+      fallbackCb.checked = true;
+      fallbackWrap.append(fallbackCb, document.createTextNode("Фолбэк без прокси"));
+
       var proxyInput = document.createElement("input");
       proxyInput.type = "text";
       proxyInput.id = "testProxyInput";
@@ -446,7 +468,10 @@
       proxyInput.placeholder = DEFAULT_WORKER_PROXY;
       proxyInput.style.maxWidth = "240px";
 
-      topBar.append(fileInput, pickFileBtn, fileBadge, urlInput, playBtn, stopBtn, favBtn, toggleLogBtn, proxyWrap, proxyInput);
+      topBar.append(
+        fileInput, pickFileBtn, fileBadge, urlInput, playBtn, stopBtn,
+        favBtn, toggleLogBtn, proxyWrap, fallbackWrap, proxyInput
+      );
 
       var logWrap = document.createElement("div");
       logWrap.id = "testLogWrap";
@@ -565,18 +590,21 @@
       logLine("Видео: старт загрузки ресурса", "info");
     });
     video.addEventListener("loadedmetadata", function () {
+      clearStartWatchdog();
       logLine("Видео: метаданные загружены (" + video.videoWidth + "x" + video.videoHeight + ")", "ok");
     });
     video.addEventListener("waiting", function () {
       logLine("Видео: буферизация / ожидание данных (readyState=" + video.readyState + ")", "warn");
     });
     video.addEventListener("playing", function () {
+      clearStartWatchdog();
       logLine("Видео: воспроизведение активно", "ok");
     });
     video.addEventListener("stalled", function () {
       logLine("Видео: загрузка потока зависла (stalled)", "warn");
     });
     video.addEventListener("ended", function () {
+      clearStartWatchdog();
       logLine("Видео: воспроизведение завершено", "info");
     });
     video.addEventListener("error", function () {
@@ -589,6 +617,10 @@
     return (prefixInp && String(prefixInp.value || "").trim()) ||
       safeStorageGet(STORAGE_CUSTOM_PROXY) ||
       DEFAULT_WORKER_PROXY;
+  }
+
+  function isWorkerHost(url) {
+    return /workers\.dev/i.test(String(url || ""));
   }
 
   function applyProxy(url, forceProxy) {
@@ -604,6 +636,37 @@
     return { url: proxied, usedProxy: proxied !== url, prefix: prefix };
   }
 
+  function probeUrlFast(url, timeoutMs) {
+    if (typeof fetch !== "function" || typeof AbortController === "undefined") {
+      return Promise.resolve({ ok: true, skipped: true, ms: 0 });
+    }
+    var ac = new AbortController();
+    var t0 = Date.now();
+    var timer = setTimeout(function () {
+      try { ac.abort(new Error("PROBE_TIMEOUT")); } catch (_) { ac.abort(); }
+    }, timeoutMs || PROBE_TIMEOUT_MS);
+
+    return fetch(url, {
+      method: "GET",
+      mode: "cors",
+      cache: "no-store",
+      credentials: "omit",
+      signal: ac.signal
+    }).then(function (resp) {
+      clearTimeout(timer);
+      return { ok: true, status: resp.status, ms: Date.now() - t0 };
+    }).catch(function (err) {
+      clearTimeout(timer);
+      var isAbort = err && (err.name === "AbortError" || /abort|timeout/i.test(String(err.message || "")));
+      return {
+        ok: false,
+        aborted: isAbort,
+        ms: Date.now() - t0,
+        reason: (err && (err.name + ": " + err.message)) || String(err || "fetch error")
+      };
+    });
+  }
+
   function destroyHlsOnly() {
     if (hls) {
       try { hls.destroy(); } catch (_) {}
@@ -612,6 +675,8 @@
   }
 
   function stopTestStream(reason) {
+    clearStartWatchdog();
+    streamRunId += 1;
     var hadActive = Boolean(hls) || Boolean(el("testVideo") && el("testVideo").getAttribute("src"));
     destroyHlsOnly();
     var video = el("testVideo");
@@ -643,49 +708,72 @@
     });
   }
 
-  function startTestStream(overrideUrl, label, forceProxy) {
-    var urlInp = el("testUrlInput");
-    var rawUrl = String(overrideUrl || (urlInp && urlInp.value) || "").trim();
+  function canFallbackDirect(rawUrl, isMixed) {
+    var fbCb = el("testFallbackDirectCheckbox");
+    var enabled = fbCb ? Boolean(fbCb.checked) : true;
+    return enabled && !isMixed && /^https?:\/\//i.test(rawUrl);
+  }
+
+  function runPlayerAttempt(rawUrl, targetUrl, label, usedProxy, allowFallback, runId, attemptStage) {
     var video = el("testVideo");
-    if (!rawUrl || !video) {
-      logLine("Не задан URL потока для запуска", "err");
-      setStatus("Введите ссылку потока для теста.", "error");
-      return;
-    }
-    if (urlInp && overrideUrl) urlInp.value = overrideUrl;
+    if (!video || runId !== streamRunId) return;
 
-    if (!forceProxy) {
-      stopTestStream("перезапуск");
-      streamRunId += 1;
-      streamStartedAt = Date.now();
-      lastLogAt = streamStartedAt;
-    } else {
-      destroyHlsOnly();
-    }
-
-    var proxyInfo = applyProxy(rawUrl, forceProxy);
-    var targetUrl = proxyInfo.url;
     var isHls = /\.m3u8($|\?)/i.test(rawUrl) || /m3u8/i.test(targetUrl);
     var isMixed = typeof location !== "undefined" && location.protocol === "https:" && /^http:\/\//i.test(rawUrl);
+    var fallbackTriggered = false;
+
+    function triggerDirectFallback(reason) {
+      if (fallbackTriggered || runId !== streamRunId) return false;
+      if (!usedProxy || !canFallbackDirect(rawUrl, isMixed)) return false;
+      fallbackTriggered = true;
+      clearStartWatchdog();
+      destroyHlsOnly();
+      logLine("Фолбэк без прокси (" + reason + ") -> прямой URL: " + rawUrl, "warn");
+      runPlayerAttempt(rawUrl, rawUrl, label, false, false, runId, "direct-fallback");
+      return true;
+    }
+
+    clearStartWatchdog();
+    startWatchdogTimer = setTimeout(function () {
+      if (runId !== streamRunId) return;
+      if (video.readyState >= 1) return;
+      logLine("Сторожевой таймер (" + START_WATCHDOG_MS + " мс): нет метаданных/манифеста", "warn");
+      if (usedProxy && triggerDirectFallback("watchdog-timeout")) return;
+      if (isHls && hls) {
+        logLine("Повторная загрузка манифеста HLS после таймаута...", "warn");
+        try { hls.startLoad(); } catch (_) {}
+      }
+    }, START_WATCHDOG_MS);
 
     logLine(
-      "Запуск «" + (label || "Поток") + "» | режим: " + (isHls ? "HLS" : "нативный") +
-      (proxyInfo.usedProxy ? " | прокси: ВКЛ" : " | прокси: ВЫКЛ") +
-      (isMixed && !proxyInfo.usedProxy ? " | HTTP на HTTPS" : "") +
+      "Попытка [" + attemptStage + "] «" + (label || "Поток") + "» | режим: " + (isHls ? "HLS" : "нативный") +
+      (usedProxy ? " | прокси: ВКЛ" : " | прокси: ВЫКЛ") +
+      (isMixed && !usedProxy ? " | HTTP на HTTPS" : "") +
       (isMobileDevice() ? " | мобильный" : "") +
       " | URL: " + targetUrl,
       "start"
     );
 
     if (isHls && window.Hls && window.Hls.isSupported()) {
-      var runId = streamRunId;
-      var proxyFallbackTried = Boolean(forceProxy);
+      var proxyFallbackTried = !allowFallback;
       var mediaRecoveries = 0;
-      hls = new window.Hls({ lowLatencyMode: false, backBufferLength: 30 });
+      hls = new window.Hls({
+        lowLatencyMode: false,
+        backBufferLength: 30,
+        manifestLoadPolicy: {
+          default: {
+            maxTimeToFirstByteMs: 3500,
+            maxLoadTimeMs: 6000,
+            timeoutRetry: { maxNumRetry: 1, retryDelayMs: 400, maxRetryDelayMs: 1000 },
+            errorRetry: { maxNumRetry: 1, retryDelayMs: 400, maxRetryDelayMs: 1000 }
+          }
+        }
+      });
       hls.loadSource(targetUrl);
       hls.attachMedia(video);
       hls.on(window.Hls.Events.MANIFEST_PARSED, function (_, data) {
         if (runId !== streamRunId) return;
+        clearStartWatchdog();
         var levels = (data && Array.isArray(data.levels)) ? data.levels.length : 0;
         logLine("HLS: манифест разобран (уровней качества: " + levels + ")", "ok");
         tryPlayVideo(video, "HLS");
@@ -695,15 +783,25 @@
         var code = data.response && data.response.code ? " HTTP " + data.response.code : "";
         var detail = (data.details || "error") + code;
         if (data.fatal) {
-          var extraHint = (data.details === "manifestLoadError" && isMixed && !proxyInfo.usedProxy)
+          var extraHint = (data.details === "manifestLoadError" && isMixed && !usedProxy)
             ? " (возможен блок mixed content / CORS на http://)"
             : "";
           logLine("HLS фатальная ошибка (" + (data.type || "UNKNOWN") + "): " + detail + extraHint, "err");
-          if (data.details === "manifestLoadError" && !proxyFallbackTried && getProxyPrefix()) {
+
+          if (data.details === "manifestLoadError" && usedProxy && !proxyFallbackTried) {
             proxyFallbackTried = true;
-            logLine("Автоповтор манифеста через прокси...", "warn");
-            startTestStream(rawUrl, label, true);
-            return;
+            if (triggerDirectFallback("manifestLoadError")) return;
+          }
+          if (data.details === "manifestLoadError" && !usedProxy && !proxyFallbackTried && getProxyPrefix()) {
+            proxyFallbackTried = true;
+            var pInfo = applyProxy(rawUrl, true);
+            if (pInfo.usedProxy) {
+              clearStartWatchdog();
+              destroyHlsOnly();
+              logLine("Автоповтор манифеста через прокси...", "warn");
+              runPlayerAttempt(rawUrl, pInfo.url, label, true, false, runId, "proxy-retry");
+              return;
+            }
           }
           if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2 && hls) {
             mediaRecoveries += 1;
@@ -718,6 +816,7 @@
             tryPlayVideo(video, "Нативный HLS");
             return;
           }
+          clearStartWatchdog();
           setStatus("Ошибка HLS: " + detail, "error");
         } else {
           logLine("HLS предупреждение: " + detail, "warn");
@@ -734,6 +833,57 @@
     video.src = targetUrl;
     tryPlayVideo(video, "Видео");
     syncFavButton();
+  }
+
+  function startTestStream(overrideUrl, label, forceProxy) {
+    var urlInp = el("testUrlInput");
+    var rawUrl = String(overrideUrl || (urlInp && urlInp.value) || "").trim();
+    var video = el("testVideo");
+    if (!rawUrl || !video) {
+      logLine("Не задан URL потока для запуска", "err");
+      setStatus("Введите ссылку потока для теста.", "error");
+      return;
+    }
+    if (urlInp && overrideUrl) urlInp.value = overrideUrl;
+
+    stopTestStream("перезапуск");
+    var runId = streamRunId;
+    streamStartedAt = Date.now();
+    lastLogAt = streamStartedAt;
+
+    var proxyInfo = applyProxy(rawUrl, forceProxy);
+    var isMixed = typeof location !== "undefined" && location.protocol === "https:" && /^http:\/\//i.test(rawUrl);
+
+    if (!proxyInfo.usedProxy) {
+      runPlayerAttempt(rawUrl, rawUrl, label, false, true, runId, "direct");
+      return;
+    }
+
+    var proxiedUrl = proxyInfo.url;
+    if (!isWorkerHost(proxiedUrl) && !isWorkerHost(proxyInfo.prefix)) {
+      runPlayerAttempt(rawUrl, proxiedUrl, label, true, true, runId, "proxy");
+      return;
+    }
+
+    logLine("Предпроверка workers.dev (таймаут " + PROBE_TIMEOUT_MS + " мс, защита от зависания IPv6)...", "info");
+    probeUrlFast(proxiedUrl, PROBE_TIMEOUT_MS).then(function (probe) {
+      if (runId !== streamRunId) return;
+      if (probe.ok) {
+        logLine("Предпроверка workers.dev прошла за " + probe.ms + " мс (HTTP " + probe.status + ")", "ok");
+        runPlayerAttempt(rawUrl, proxiedUrl, label, true, true, runId, "proxy-ok");
+        return;
+      }
+      logLine(
+        "Предпроверка workers.dev не прошла за " + probe.ms + " мс (" + probe.reason + ")",
+        "warn"
+      );
+      if (canFallbackDirect(rawUrl, isMixed)) {
+        logLine("Переключаюсь на прямой URL без workers.dev...", "warn");
+        runPlayerAttempt(rawUrl, rawUrl, label, false, false, runId, "direct-after-probe");
+        return;
+      }
+      runPlayerAttempt(rawUrl, proxiedUrl, label, true, false, runId, "proxy-forced");
+    });
   }
 
   function toggleFavoriteItem(item) {
