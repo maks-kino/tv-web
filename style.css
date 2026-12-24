@@ -70,7 +70,8 @@ select {
     background-color 200ms var(--ease-spring),
     border-color 200ms var(--ease-spring),
     box-shadow 240ms var(--ease-spring),
-    color 180ms ease;
+    color 180ms ease,
+    opacity 180ms ease;
 }
 
 .app-header {
@@ -989,8 +990,33 @@ select {
   border-color: var(--border-subtle);
 }
 
+.move-btn:not(:disabled) {
+  color: #ecfdf5;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(6, 95, 70, 0.34));
+  border-color: rgba(52, 211, 153, 0.62);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.24), inset 0 1px 0 rgba(167, 243, 208, 0.16);
+}
+
+.move-btn:not(:disabled):hover {
+  color: #ffffff;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.44), rgba(5, 150, 105, 0.52));
+  border-color: var(--border-strong);
+  box-shadow: 0 0 20px rgba(16, 185, 129, 0.55);
+  transform: translateY(-1.5px);
+}
+
+.move-btn:not(:disabled):active {
+  transform: translateY(0) scale(0.95);
+}
+
 .move-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.34;
+  color: rgba(167, 243, 208, 0.45);
+  background: rgba(8, 16, 12, 0.65);
+  border-color: rgba(34, 197, 94, 0.14);
+  border-style: dashed;
+  box-shadow: none;
+  transform: none;
   cursor: not-allowed;
 }
 
@@ -1039,7 +1065,7 @@ select {
 
 .mobile-list-item {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 12px;
   width: 100%;
   padding: 11px 12px;
@@ -1051,14 +1077,13 @@ select {
 
 .mobile-poster-box {
   position: relative;
-  width: 74px;
-  height: 110px;
-  flex: 0 0 74px;
+  width: 72px;
+  height: 108px;
+  flex: 0 0 72px;
   border-radius: 11px;
   overflow: hidden;
   border: 1px solid rgba(16, 185, 129, 0.25);
   background: rgba(10, 20, 15, 0.85);
-  touch-action: none;
 }
 
 .mobile-poster-num {
@@ -1096,11 +1121,12 @@ select {
 
 .mobile-item-content {
   flex: 1 1 auto;
-  width: 100%;
   min-width: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .mobile-item-title {
@@ -1125,24 +1151,23 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
   width: 100%;
-  margin-top: 2px;
 }
 
 .mobile-item-actions .watch-btn,
 .mobile-item-actions .col-btn,
 .mobile-item-actions .rm-btn {
-  height: 32px;
-  padding: 0 10px;
+  flex: 1 1 0;
+  height: 34px;
+  padding: 0 8px;
   font-size: 12px;
   border-radius: 9px;
 }
 
 .mobile-item-actions .info-btn {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
   font-size: 13px;
 }
 
@@ -1150,22 +1175,21 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
+  width: 100%;
 }
 
 .mobile-move-row .move-btn {
-  height: 30px;
-  min-width: 42px;
-  padding: 0 10px;
+  flex: 1 1 0;
+  height: 32px;
+  padding: 0 8px;
   font-size: 13px;
   border-radius: 9px;
 }
 
-.mobile-drag-hint {
-  font-size: 11px;
-  color: var(--text-secondary);
-  opacity: 0.85;
-  margin-left: 4px;
+.mobile-drag-handle {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* IPTV */

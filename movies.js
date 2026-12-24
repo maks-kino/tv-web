@@ -37,6 +37,8 @@
   var dragFromIdx = -1;
   var touchDragFromIdx = -1;
   var touchTargetIdx = -1;
+  var touchStartY = 0;
+  var touchActive = false;
   var pendingConfirmAction = null;
 
   function el(id) { return document.getElementById(id); }
@@ -211,7 +213,7 @@
   function setCollectionScrollLock(locked) {
     var confirmBackdrop = el("confirm-modal-backdrop");
     var confirmOpen = Boolean(confirmBackdrop && confirmBackdrop.classList.contains("open"));
-    var shouldLock = Boolean(locked || pickerEl || confirmOpen || touchDragFromIdx !== -1);
+    var shouldLock = Boolean(locked || pickerEl || confirmOpen || touchActive);
     document.body.classList.toggle("col-lock", shouldLock);
     document.documentElement.classList.toggle("col-lock", shouldLock);
   }
@@ -501,38 +503,50 @@
     });
   }
 
-  function attachTouchDragHandlers(cardNode, handleNode, idx) {
+  function findCardIdxByY(clientY) {
+    var cards = document.querySelectorAll(".mobile-list-item[data-col-idx]");
+    for (var i = 0; i < cards.length; i++) {
+      var rect = cards[i].getBoundingClientRect();
+      if (clientY >= rect.top && clientY <= rect.bottom) {
+        var val = parseInt(cards[i].getAttribute("data-col-idx"), 10);
+        return Number.isNaN(val) ? -1 : val;
+      }
+    }
+    return -1;
+  }
+
+  function attachMobileReorder(cardNode, handleNode, idx) {
     if (!handleNode) return;
-    handleNode.addEventListener("touchstart", function (ev) {
-      if (!ev.touches || !ev.touches.length) return;
+
+    function beginDrag(clientY) {
       touchDragFromIdx = idx;
       touchTargetIdx = idx;
+      touchStartY = clientY;
+      touchActive = true;
       cardNode.classList.add("dragging");
       setCollectionScrollLock(true);
-    }, { passive: true });
+    }
 
-    handleNode.addEventListener("touchmove", function (ev) {
-      if (touchDragFromIdx === -1 || !ev.touches || !ev.touches.length) return;
-      ev.preventDefault();
-      var touch = ev.touches[0];
-      var target = document.elementFromPoint(touch.clientX, touch.clientY);
-      var itemEl = target && target.closest ? target.closest(".mobile-list-item[data-col-idx]") : null;
+    function updateDrag(clientY) {
+      if (!touchActive || touchDragFromIdx === -1) return;
+      var targetIdx = findCardIdxByY(clientY);
       document.querySelectorAll(".touch-drag-over").forEach(function (n) { n.classList.remove("touch-drag-over"); });
-      if (itemEl) {
-        var nextIdx = parseInt(itemEl.getAttribute("data-col-idx"), 10);
-        if (!Number.isNaN(nextIdx)) {
-          touchTargetIdx = nextIdx;
-          if (nextIdx !== touchDragFromIdx) itemEl.classList.add("touch-drag-over");
+      if (targetIdx !== -1) {
+        touchTargetIdx = targetIdx;
+        if (targetIdx !== touchDragFromIdx) {
+          var targetCard = document.querySelector('.mobile-list-item[data-col-idx="' + targetIdx + '"]');
+          if (targetCard) targetCard.classList.add("touch-drag-over");
         }
       }
-    }, { passive: false });
+    }
 
-    function finishTouch() {
-      if (touchDragFromIdx === -1) return;
+    function endDrag() {
+      if (!touchActive) return;
       var from = touchDragFromIdx;
       var to = touchTargetIdx;
       touchDragFromIdx = -1;
       touchTargetIdx = -1;
+      touchActive = false;
       document.querySelectorAll(".dragging, .touch-drag-over").forEach(function (n) {
         n.classList.remove("dragging", "touch-drag-over");
       });
@@ -542,8 +556,37 @@
       }
     }
 
-    handleNode.addEventListener("touchend", finishTouch, { passive: true });
-    handleNode.addEventListener("touchcancel", finishTouch, { passive: true });
+    handleNode.addEventListener("touchstart", function (ev) {
+      if (!ev.touches || !ev.touches.length) return;
+      beginDrag(ev.touches[0].clientY);
+    }, { passive: true });
+
+    handleNode.addEventListener("touchmove", function (ev) {
+      if (!touchActive || !ev.touches || !ev.touches.length) return;
+      ev.preventDefault();
+      updateDrag(ev.touches[0].clientY);
+    }, { passive: false });
+
+    handleNode.addEventListener("touchend", endDrag, { passive: true });
+    handleNode.addEventListener("touchcancel", endDrag, { passive: true });
+
+    handleNode.addEventListener("mousedown", function (ev) {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      beginDrag(ev.clientY);
+
+      function onMouseMove(mEv) {
+        if (!touchActive) return;
+        updateDrag(mEv.clientY);
+      }
+      function onMouseUp() {
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseup", onMouseUp);
+        endDrag();
+      }
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onMouseUp);
+    });
   }
 
   function removeFromCol(idx) {
@@ -788,15 +831,17 @@
           downBtn.disabled = idx >= rows.length - 1;
           downBtn.addEventListener("click", function () { moveInCol(idx, idx + 1); });
 
-          var hint = document.createElement("span");
-          hint.className = "mobile-drag-hint";
-          hint.textContent = "Тяните постер пальцем";
+          var dragHandle = document.createElement("button");
+          dragHandle.type = "button";
+          dragHandle.className = "move-btn mobile-drag-handle";
+          dragHandle.textContent = "⠿";
+          dragHandle.title = "Перетащить";
 
           moveRow.appendChild(upBtn);
           moveRow.appendChild(downBtn);
-          moveRow.appendChild(hint);
+          moveRow.appendChild(dragHandle);
           contentBox.appendChild(moveRow);
-          attachTouchDragHandlers(mCard, posterBox, idx);
+          attachMobileReorder(mCard, dragHandle, idx);
         }
 
         mCard.appendChild(posterBox);
