@@ -916,11 +916,11 @@
         card.className = "kp-card";
         card.innerHTML =
           '<div class="kp-card-top"><div class="kp-card-top-left"><span class="index-num">' + escapeHtml(numText) + '</span></div><span class="cat-badge">' + escapeHtml(item.category) + '</span></div>' +
-          '<div class="kp-card-poster-wrap">' + (hasPoster ? '<img class="kp-card-poster" src="' + escapeHtml(safePoster) + '" alt="">' : '<div class="kp-card-poster-empty">Нет постера</div>') + '</div>' +
-          '<div class="kp-card-body">' +
+          '<div class="kp-card-header">' +
             '<div class="kp-card-title" title="' + escapeHtml(item.title) + '">' + escapeHtml(item.title) + '</div>' +
             '<div class="kp-card-meta">' + metaText + '</div>' +
-          '</div>';
+          '</div>' +
+          '<div class="kp-card-poster-wrap">' + (hasPoster ? '<img class="kp-card-poster" src="' + escapeHtml(safePoster) + '" alt="">' : '<div class="kp-card-poster-empty">Нет постера</div>') + '</div>';
         card.querySelector(".kp-card-top-left").appendChild(infoBtn);
         card.appendChild(act);
         if (isCol && !sortKey && !categoryFilter) attachDragHandlers(card, idx);
