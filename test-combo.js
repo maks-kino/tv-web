@@ -42,13 +42,17 @@
     logEl.scrollTop = logEl.scrollHeight;
   }
 
+  function isProxiedUrl(url) {
+    return /workers\.dev\/\?url=/i.test(url || "") || /[?&]url=/i.test(url || "");
+  }
+
   function getProxyUrl(url) {
     let prefix = DEFAULT_PROXY;
     try {
       const saved = (localStorage.getItem(STORAGE_PROXY) || "").trim();
       if (saved) prefix = saved;
     } catch (_) {}
-    if (!url || /workers\.dev\/\?url=/i.test(url)) return url;
+    if (!url || isProxiedUrl(url)) return url;
     return prefix.includes("{url}") ? prefix.replace("{url}", encodeURIComponent(url)) : prefix + encodeURIComponent(url);
   }
 
@@ -89,76 +93,135 @@
     if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
   }
 
-  function tryNative(video, url, token, onFail) {
+  function tryNative(video, url, token, startedAt, onFail) {
     logLine("Комбо -> Native <video>: " + url, "info");
     video.src = url;
-    const onOk = () => { cleanup(); logLine("Комбо: пошло на Native", "ok"); };
-    const onErr = () => { cleanup(); if (token === runToken) onFail(); };
+    let settled = false;
+    const onOk = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (token === runToken) logLine(`Комбо: пошло на Native (${Date.now() - startedAt} мс)`, "ok");
+    };
+    const onErr = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (token === runToken) onFail();
+    };
     function cleanup() {
       video.removeEventListener("playing", onOk);
       video.removeEventListener("error", onErr);
     }
     video.addEventListener("playing", onOk, { once: true });
     video.addEventListener("error", onErr, { once: true });
-    video.play().catch(() => {});
+    const p = video.play();
+    if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  function tryHls(video, url, token, onFail) {
+  function tryHls(video, url, token, startedAt, onFail) {
     if (!window.Hls || !window.Hls.isSupported()) return onFail();
     logLine("Комбо -> HLS.js: " + url, "info");
+    let settled = false;
+    const onOk = () => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener("playing", onOk);
+      if (token === runToken) logLine(`Комбо: пошло на HLS.js (${Date.now() - startedAt} мс)`, "ok");
+    };
+    video.addEventListener("playing", onOk, { once: true });
+
     hlsInstance = new window.Hls({ enableWorker: false, lowLatencyMode: false });
     hlsInstance.loadSource(url);
     hlsInstance.attachMedia(video);
     hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (token === runToken) video.play().catch(() => {});
     });
-    video.addEventListener("playing", () => {
-      if (token === runToken) logLine("Комбо: пошло на HLS.js", "ok");
-    }, { once: true });
     hlsInstance.on(window.Hls.Events.ERROR, (_, data) => {
-      if (token !== runToken || !data || !data.fatal) return;
+      if (token !== runToken || !data || !data.fatal || settled) return;
+      settled = true;
+      video.removeEventListener("playing", onOk);
       try { hlsInstance.destroy(); } catch (_) {}
       hlsInstance = null;
       onFail();
     });
   }
 
-  function tryMpegts(video, url, token, onFail) {
+  function tryMpegts(video, url, token, startedAt, onFail) {
     if (!window.mpegts || !window.mpegts.isSupported()) return onFail();
     logLine("Комбо -> mpegts.js: " + url, "info");
+    let settled = false;
+    const onOk = () => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener("playing", onOk);
+      if (token === runToken) logLine(`Комбо: пошло на mpegts.js (${Date.now() - startedAt} мс)`, "ok");
+    };
+    video.addEventListener("playing", onOk, { once: true });
+
     mpegtsInstance = window.mpegts.createPlayer(
       { type: /\.flv($|\?)/i.test(url) ? "flv" : "mpegts", isLive: true, url: url, cors: true },
       { enableWorker: false }
     );
     mpegtsInstance.attachMediaElement(video);
     mpegtsInstance.load();
-    video.addEventListener("playing", () => {
-      if (token === runToken) logLine("Комбо: пошло на mpegts.js", "ok");
-    }, { once: true });
     mpegtsInstance.on(window.mpegts.Events.ERROR, () => {
-      if (token !== runToken) return;
+      if (token !== runToken || settled) return;
+      settled = true;
+      video.removeEventListener("playing", onOk);
       try { mpegtsInstance.destroy(); } catch (_) {}
       mpegtsInstance = null;
       onFail();
     });
-    mpegtsInstance.play().catch(() => {});
+    const p = mpegtsInstance.play();
+    if (p && typeof p.catch === "function") p.catch(() => {});
   }
 
-  async function tryShaka(video, url, token, onFail) {
+  async function tryShaka(video, url, token, startedAt, onFail) {
     const shaka = window.shaka;
     if (!shaka || !shaka.Player || !shaka.Player.isBrowserSupported()) return onFail();
     logLine("Комбо -> Shaka Player: " + url, "info");
+    let timer = null;
+    let failed = false;
+    const failOnce = () => {
+      if (failed) return;
+      failed = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (token === runToken) onFail();
+    };
     try {
       shakaInstance = new shaka.Player();
+      shakaInstance.configure({ streaming: { retryParameters: { maxAttempts: 2, timeout: 12000 } } });
       await shakaInstance.attach(video);
+      timer = setTimeout(() => {
+        logLine("Комбо: Shaka таймаут 18 с, переключаю движок", "err");
+        failOnce();
+      }, 18000);
       await shakaInstance.load(url);
-      if (token !== runToken) return;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (token !== runToken || failed) return;
       await video.play();
-      logLine("Комбо: пошло на Shaka Player", "ok");
+      if (token === runToken && !failed) logLine(`Комбо: пошло на Shaka Player (${Date.now() - startedAt} мс)`, "ok");
     } catch (_) {
       if (shakaInstance) { try { await shakaInstance.destroy(); } catch (_) {} shakaInstance = null; }
-      if (token === runToken) onFail();
+      failOnce();
     }
+  }
+
+  function runCascade(video, url, token, onExhausted) {
+    const startedAt = Date.now();
+    tryShaka(video, url, token, startedAt, () => {
+      if (token !== runToken) return;
+      tryHls(video, url, token, startedAt, () => {
+        if (token !== runToken) return;
+        tryMpegts(video, url, token, startedAt, () => {
+          if (token !== runToken) return;
+          tryNative(video, url, token, startedAt, () => {
+            if (token === runToken) onExhausted();
+          });
+        });
+      });
+    });
   }
 
   async function playUrl(url, title, useProxy) {
@@ -166,20 +229,22 @@
     if (!video || !url) return;
     const token = ++runToken;
     await destroyAllEngines();
-    const targetUrl = useProxy ? getProxyUrl(url) : url;
+    const proxiedUrl = getProxyUrl(url);
+    const firstUrl = useProxy ? proxiedUrl : url;
     logLine(`Комбо старт «${title || "Поток"}»`, "info");
 
-    tryShaka(video, targetUrl, token, () => {
+    runCascade(video, firstUrl, token, async () => {
       if (token !== runToken) return;
-      tryHls(video, targetUrl, token, () => {
+      if (!useProxy && proxiedUrl !== url) {
+        logLine("Комбо: прямой запуск не удался, пробую через прокси", "info");
+        await destroyAllEngines();
         if (token !== runToken) return;
-        tryMpegts(video, targetUrl, token, () => {
-          if (token !== runToken) return;
-          tryNative(video, targetUrl, token, () => {
-            logLine("Комбо: все 4 движка не смогли открыть поток", "err");
-          });
+        runCascade(video, proxiedUrl, token, () => {
+          logLine("Комбо: все 4 движка не смогли открыть поток даже через прокси", "err");
         });
-      });
+        return;
+      }
+      logLine("Комбо: все 4 движка не смогли открыть поток", "err");
     });
   }
 
