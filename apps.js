@@ -6,46 +6,41 @@
   var authListeners = [];
   var statusTimer = null;
 
+  var TAB_MAP = {
+    movies: { tab: "movies", viewId: "viewMovies", btnId: "tab-movies" },
+    viewMovies: { tab: "movies", viewId: "viewMovies", btnId: "tab-movies" },
+    iptv: { tab: "iptv", viewId: "viewIptv", btnId: "tab-iptv" },
+    viewIptv: { tab: "iptv", viewId: "viewIptv", btnId: "tab-iptv" },
+    "test-mpegts": { tab: "test-mpegts", viewId: "viewTestMpegts", btnId: "tab-test-mpegts" },
+    viewTestMpegts: { tab: "test-mpegts", viewId: "viewTestMpegts", btnId: "tab-test-mpegts" },
+    "test-shaka": { tab: "test-shaka", viewId: "viewTestShaka", btnId: "tab-test-shaka" },
+    viewTestShaka: { tab: "test-shaka", viewId: "viewTestShaka", btnId: "tab-test-shaka" },
+    "test-native": { tab: "test-native", viewId: "viewTestNative", btnId: "tab-test-native" },
+    viewTestNative: { tab: "test-native", viewId: "viewTestNative", btnId: "tab-test-native" },
+    "test-combo": { tab: "test-combo", viewId: "viewTestCombo", btnId: "tab-test-combo" },
+    viewTestCombo: { tab: "test-combo", viewId: "viewTestCombo", btnId: "tab-test-combo" }
+  };
+
   function currentAccount() {
     if (window.MaxTVAuth) {
-      if (typeof window.MaxTVAuth.getAccountLabel === "function") {
-        return window.MaxTVAuth.getAccountLabel();
-      }
-      if (typeof window.MaxTVAuth.getAccount === "function") {
-        return window.MaxTVAuth.getAccount();
-      }
+      if (typeof window.MaxTVAuth.getAccountLabel === "function") return window.MaxTVAuth.getAccountLabel();
+      if (typeof window.MaxTVAuth.getAccount === "function") return window.MaxTVAuth.getAccount();
     }
-    try {
-      return localStorage.getItem("maxtv_account_v1") || "Гость";
-    } catch (e) {
-      return "Гость";
-    }
+    try { return localStorage.getItem("maxtv_account_v1") || "Гость"; } catch (e) { return "Гость"; }
   }
 
   function accountPrefix(accountName) {
     return "maxtv_" + encodeURIComponent(String(accountName || "Гость")) + "_";
   }
 
-  function profileKey() {
-    return accountPrefix(currentAccount()) + "profile_v1";
-  }
-
-  function lastStateKey() {
-    return accountPrefix(currentAccount()) + "last_state_v1";
-  }
-
-  function favKey() {
-    return accountPrefix(currentAccount()) + "fav_v1";
-  }
-
-  function playlistsKey() {
-    return accountPrefix(currentAccount()) + "playlists_v1";
-  }
+  function profileKey() { return accountPrefix(currentAccount()) + "profile_v1"; }
+  function lastStateKey() { return accountPrefix(currentAccount()) + "last_state_v1"; }
+  function favKey() { return accountPrefix(currentAccount()) + "fav_v1"; }
+  function playlistsKey() { return accountPrefix(currentAccount()) + "playlists_v1"; }
 
   function normalizeTab(rawTab) {
-    if (rawTab === "iptv" || rawTab === "viewIptv") return "iptv";
-    if (rawTab === "test" || rawTab === "viewTest") return "test";
-    return "movies";
+    var entry = TAB_MAP[rawTab];
+    return entry ? entry.tab : "movies";
   }
 
   function getLastState() {
@@ -186,28 +181,48 @@
     }
   }
 
+  function stopAllTestPlayers() {
+    var players = [
+      window.MaxTVTestMpegts,
+      window.MaxTVTestShaka,
+      window.MaxTVTestNative,
+      window.MaxTVTestCombo
+    ];
+    players.forEach(function (p) {
+      if (p && typeof p.stop === "function") {
+        try { p.stop(); } catch (e) {}
+      }
+    });
+  }
+
   function switchMainTab(viewId, opts) {
     var activeTab = normalizeTab(viewId);
-    var isIptv = activeTab === "iptv";
-    var isTest = activeTab === "test";
-    var isMovies = !isIptv && !isTest;
+    var activeEntry = TAB_MAP[activeTab] || TAB_MAP.movies;
 
-    var moviesSection = document.getElementById("viewMovies");
-    var iptvSection = document.getElementById("viewIptv");
-    var testSection = document.getElementById("viewTest");
-    var tabMovies = document.getElementById("tab-movies");
-    var tabIptv = document.getElementById("tab-iptv");
-    var tabTest = document.getElementById("tab-test");
+    var allViews = [
+      { tab: "movies", viewId: "viewMovies", btnId: "tab-movies" },
+      { tab: "iptv", viewId: "viewIptv", btnId: "tab-iptv" },
+      { tab: "test-mpegts", viewId: "viewTestMpegts", btnId: "tab-test-mpegts" },
+      { tab: "test-shaka", viewId: "viewTestShaka", btnId: "tab-test-shaka" },
+      { tab: "test-native", viewId: "viewTestNative", btnId: "tab-test-native" },
+      { tab: "test-combo", viewId: "viewTestCombo", btnId: "tab-test-combo" }
+    ];
 
-    if (moviesSection) moviesSection.classList.toggle("hidden", !isMovies);
-    if (iptvSection) iptvSection.classList.toggle("hidden", !isIptv);
-    if (testSection) testSection.classList.toggle("hidden", !isTest);
-    if (tabMovies) tabMovies.classList.toggle("active", isMovies);
-    if (tabIptv) tabIptv.classList.toggle("active", isIptv);
-    if (tabTest) tabTest.classList.toggle("active", isTest);
+    allViews.forEach(function (item) {
+      var isActive = item.tab === activeEntry.tab;
+      var sec = document.getElementById(item.viewId);
+      var btn = document.getElementById(item.btnId);
+      if (sec) sec.classList.toggle("hidden", !isActive);
+      if (btn) btn.classList.toggle("active", isActive);
+    });
+
+    if (activeEntry.tab !== "iptv" && window.MaxTV && typeof window.MaxTV.closePlayer === "function") {
+      try { window.MaxTV.closePlayer(false); } catch (e) {}
+    }
+    stopAllTestPlayers();
 
     if (!opts || !opts.skipSave) {
-      saveLastState({ tab: activeTab });
+      saveLastState({ tab: activeEntry.tab });
     }
   }
 
@@ -273,6 +288,12 @@
       if (window.MaxTV && typeof window.MaxTV.reloadUserState === "function") {
         window.MaxTV.reloadUserState();
       }
+      [window.MaxTVTestMpegts, window.MaxTVTestShaka, window.MaxTVTestNative, window.MaxTVTestCombo].forEach(function (p) {
+        if (p && typeof p.reload === "function") {
+          try { p.reload(); } catch (e) {}
+        }
+      });
+
       var st = getLastState();
       switchMainTab(st.tab, { skipSave: true });
 
@@ -334,12 +355,14 @@
   };
 
   document.addEventListener("DOMContentLoaded", function () {
-    var tabMovies = document.getElementById("tab-movies");
-    var tabIptv = document.getElementById("tab-iptv");
-    var tabTest = document.getElementById("tab-test");
-    if (tabMovies) tabMovies.addEventListener("click", function () { switchMainTab("viewMovies"); });
-    if (tabIptv) tabIptv.addEventListener("click", function () { switchMainTab("viewIptv"); });
-    if (tabTest) tabTest.addEventListener("click", function () { switchMainTab("viewTest"); });
+    Object.keys(TAB_MAP).forEach(function (key) {
+      var entry = TAB_MAP[key];
+      var btn = document.getElementById(entry.btnId);
+      if (btn && !btn.dataset.tvBound) {
+        btn.dataset.tvBound = "1";
+        btn.addEventListener("click", function () { switchMainTab(entry.tab); });
+      }
+    });
 
     var st = getLastState();
     switchMainTab(st.tab, { skipSave: true });
