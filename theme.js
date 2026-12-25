@@ -2,6 +2,7 @@
   "use strict";
 
   var DEFAULT_HEX = "#10b981";
+  var CLOUD_SYNC_COOLDOWN_MS = 10000;
   var currentHex = DEFAULT_HEX;
   var draftHex = DEFAULT_HEX;
   var pickerBackdrop = null;
@@ -9,6 +10,8 @@
   var wheelCtx = null;
   var wheelDrawn = false;
   var isSaving = false;
+  var lastCloudSyncAt = 0;
+  var cloudSyncInFlight = null;
 
   var EYEDROPPER_CURSOR =
     "url(\"data:image/svg+xml;utf8," +
@@ -213,16 +216,30 @@
     }
 
     if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
-      return Promise.resolve(window.MaxTVAuth.saveCloudProfile({ accentColor: normalized }));
+      return Promise.resolve(window.MaxTVAuth.saveCloudProfile({ accentColor: normalized })).then(function (ok) {
+        if (ok) lastCloudSyncAt = Date.now();
+        return ok;
+      });
     }
     return Promise.resolve(true);
   }
 
-  function syncAccentFromCloud() {
+  function syncAccentFromCloud(opts) {
+    var force = Boolean(opts && opts.force);
+    var now = Date.now();
+    if (!force && cloudSyncInFlight) return cloudSyncInFlight;
+    if (!force && now - lastCloudSyncAt < CLOUD_SYNC_COOLDOWN_MS) {
+      return Promise.resolve(currentHex);
+    }
     if (!window.MaxTVAuth || typeof window.MaxTVAuth.loadCloudProfile !== "function") {
       return Promise.resolve(null);
     }
-    return Promise.resolve(window.MaxTVAuth.loadCloudProfile()).then(function (cloud) {
+    if (typeof window.MaxTVAuth.isCloudReady === "function" && !window.MaxTVAuth.isCloudReady()) {
+      return Promise.resolve(null);
+    }
+
+    cloudSyncInFlight = Promise.resolve(window.MaxTVAuth.loadCloudProfile()).then(function (cloud) {
+      lastCloudSyncAt = Date.now();
       if (!cloud || !cloud.accentColor) return null;
       var cloudHex = normalizeHex(cloud.accentColor);
       var prof = (window.TVApp && typeof window.TVApp.getProfile === "function")
@@ -242,7 +259,11 @@
       return cloudHex;
     }).catch(function () {
       return null;
+    }).finally(function () {
+      cloudSyncInFlight = null;
     });
+
+    return cloudSyncInFlight;
   }
 
   function sampleWheelPixel(clientX, clientY) {
@@ -413,13 +434,44 @@
       });
     }
 
-    if (window.TVApp && typeof window.TVApp.onAuthChange === "function") {
-      window.TVApp.onAuthChange(function (user) {
-        if (user) {
-          syncAccentFromCloud();
-        }
-      });
+    function handleAuthState(state) {
+      var user = state && Object.prototype.hasOwnProperty.call(state, "user") ? state.user : state;
+      if (user) {
+        syncAccentFromCloud({ force: true });
+      }
     }
+
+    if (window.MaxTVAuth && typeof window.MaxTVAuth.onAuthChange === "function") {
+      window.MaxTVAuth.onAuthChange(handleAuthState);
+    } else if (window.TVApp && typeof window.TVApp.onAuthChange === "function") {
+      window.TVApp.onAuthChange(handleAuthState);
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) {
+        syncAccentFromCloud();
+      }
+    });
+
+    window.addEventListener("focus", function () {
+      syncAccentFromCloud();
+    });
+
+    window.addEventListener("storage", function (ev) {
+      if (!ev || !ev.key || ev.key.indexOf("maxtv_") !== 0 || ev.key.indexOf("_profile_") === -1) return;
+      if (!ev.newValue) return;
+      try {
+        var parsed = JSON.parse(ev.newValue);
+        if (parsed && parsed.accentColor) {
+          var nextHex = normalizeHex(parsed.accentColor);
+          if (nextHex !== currentHex) {
+            currentHex = nextHex;
+            draftHex = nextHex;
+            applyAccentColor(nextHex, { skipPersist: true });
+          }
+        }
+      } catch (e) {}
+    });
 
     document.addEventListener("keydown", function (ev) {
       if (ev.key === "Escape") {
