@@ -11,7 +11,16 @@
   --muted: #6ee7b7;
   --accent-start: #059669;
   --accent-end: #065f46;
+  --accent-bright: #34d399;
+  --accent-soft: rgba(16, 185, 129, 0.18);
   --accent-glow: rgba(16, 185, 129, 0.48);
+  --bg-radial-1: rgba(16, 185, 129, 0.24);
+  --bg-radial-2: rgba(6, 95, 70, 0.30);
+  --bg-radial-3: rgba(5, 150, 105, 0.12);
+  --fixed-green-start: #10b981;
+  --fixed-green-end: #047857;
+  --fixed-green-text: #34d399;
+  --fixed-green-border: rgba(52, 211, 153, 0.88);
   --success: #059669;
   --danger: #dc2626;
   --radius-control: 11px;
@@ -48,9 +57,9 @@ body {
   padding: 20px 28px 44px;
   min-height: 100vh;
   background:
-    radial-gradient(1150px 460px at 14% -10%, rgba(16, 185, 129, 0.24), transparent 65%),
-    radial-gradient(960px 420px at 88% -4%, rgba(6, 95, 70, 0.3), transparent 62%),
-    radial-gradient(700px 380px at 50% 108%, rgba(5, 150, 105, 0.12), transparent 70%),
+    radial-gradient(1150px 460px at 14% -10%, var(--bg-radial-1), transparent 65%),
+    radial-gradient(960px 420px at 88% -4%, var(--bg-radial-2), transparent 62%),
+    radial-gradient(700px 380px at 50% 108%, var(--bg-radial-3), transparent 70%),
     var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-body);
@@ -117,8 +126,8 @@ button:hover:not(:disabled),
   color: #ffffff;
   padding: 8px 12px;
   border-radius: var(--radius-control);
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 95, 70, 0.16));
-  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: linear-gradient(135deg, var(--accent-soft), var(--bg-elevated));
+  border: 1px solid var(--border-hover);
 }
 
 .main-tabs {
@@ -127,9 +136,9 @@ button:hover:not(:disabled),
   gap: 6px;
   padding: 5px;
   border-radius: var(--radius-panel);
-  background: rgba(10, 20, 15, 0.94);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-soft), inset 0 1px 0 rgba(167, 243, 208, 0.08);
+  box-shadow: var(--shadow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   flex-wrap: wrap;
 }
 
@@ -150,15 +159,15 @@ button:hover:not(:disabled),
 
 .tab-btn:hover {
   color: #ffffff;
-  background: rgba(16, 185, 129, 0.18);
+  background: var(--accent-soft);
   border-color: var(--border-hover);
   transform: translateY(-1px);
 }
 
 .tab-btn.active {
   color: #ffffff;
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
-  border-color: rgba(110, 231, 183, 0.55);
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+  border-color: var(--border-strong);
   box-shadow: 0 6px 22px var(--accent-glow);
 }
 
@@ -168,7 +177,7 @@ button:hover:not(:disabled),
   gap: 10px;
   padding: 6px 10px 6px 14px;
   min-height: 50px;
-  background: rgba(10, 20, 15, 0.94);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-soft);
@@ -186,8 +195,9 @@ button:hover:not(:disabled),
   white-space: nowrap;
 }
 
+/* Логин авторизованного пользователя остаётся зелёным */
 .auth-status .auth-login-ok {
-  color: #34d399;
+  color: var(--fixed-green-text) !important;
   font-weight: 800;
 }
 
@@ -196,7 +206,7 @@ button:hover:not(:disabled),
   align-items: center;
   padding: 8px 14px;
   border-radius: var(--radius-control);
-  background: rgba(15, 31, 23, 0.95);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: 13px;
@@ -219,7 +229,7 @@ button:hover:not(:disabled),
   padding: 0 13px;
   font-size: 14px;
   color: var(--text-primary);
-  background: rgba(5, 10, 7, 0.94);
+  background: var(--bg-base);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
 }
@@ -227,7 +237,7 @@ button:hover:not(:disabled),
 .auth-input:focus,
 .auth-input:focus-visible {
   outline: none;
-  border-color: #34d399;
+  border-color: var(--accent-bright);
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
@@ -251,8 +261,8 @@ button:hover:not(:disabled),
 }
 
 .auth-btn.primary {
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
-  border-color: rgba(110, 231, 183, 0.55);
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+  border-color: var(--border-strong);
   box-shadow: 0 4px 18px var(--accent-glow);
 }
 
@@ -280,7 +290,7 @@ button:hover:not(:disabled),
 .auth-modal {
   width: 100%;
   max-width: 390px;
-  background: linear-gradient(180deg, #0d1c14, #09130e);
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-elevated));
   border: 1px solid var(--border-hover);
   border-radius: var(--radius-card);
   padding: 20px;
@@ -329,7 +339,7 @@ button:hover:not(:disabled),
   padding: 0 14px;
   font-size: 14px;
   color: var(--text-primary);
-  background: rgba(5, 10, 7, 0.94);
+  background: var(--bg-base);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
 }
@@ -337,7 +347,7 @@ button:hover:not(:disabled),
 .auth-input-full:focus,
 .auth-input-full:focus-visible {
   outline: none;
-  border-color: #34d399;
+  border-color: var(--accent-bright);
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
@@ -365,7 +375,7 @@ button:hover:not(:disabled),
   margin-bottom: 16px;
   padding: 12px 18px;
   border-radius: var(--radius-panel);
-  background: #0e1e16;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   font-size: 14px;
@@ -379,8 +389,8 @@ button:hover:not(:disabled),
 }
 
 .status-banner.ok {
-  border-color: rgba(52, 211, 153, 0.68);
-  background: rgba(6, 78, 59, 0.94);
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
 }
 
 .status-banner.error {
@@ -419,7 +429,7 @@ button:hover:not(:disabled),
   padding: 0 44px 0 16px;
   font-size: 15px;
   color: var(--text-primary);
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
   box-shadow: var(--shadow-soft);
@@ -428,7 +438,7 @@ button:hover:not(:disabled),
 #q:focus,
 #q:focus-visible {
   outline: none;
-  border-color: #34d399;
+  border-color: var(--accent-bright);
   box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-soft);
 }
 
@@ -441,7 +451,7 @@ button:hover:not(:disabled),
   height: 30px;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
-  background: rgba(15, 31, 23, 0.95);
+  background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: 18px;
   line-height: 1;
@@ -467,7 +477,7 @@ button:hover:not(:disabled),
   gap: 6px;
   padding: 4px;
   border-radius: var(--radius-panel);
-  background: rgba(10, 20, 15, 0.92);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 
@@ -481,7 +491,7 @@ button:hover:not(:disabled),
   border-radius: var(--radius-control);
   cursor: pointer;
   color: #ffffff;
-  background: rgba(15, 31, 23, 0.95);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   display: inline-flex;
   align-items: center;
@@ -491,8 +501,8 @@ button:hover:not(:disabled),
 
 #go {
   height: 46px;
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
-  border-color: rgba(110, 231, 183, 0.6);
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+  border-color: var(--border-strong);
   box-shadow: 0 6px 22px var(--accent-glow);
 }
 
@@ -505,8 +515,8 @@ button:hover:not(:disabled),
 }
 
 .top-feed-btn.active-feed {
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
-  border-color: rgba(110, 231, 183, 0.6);
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+  border-color: var(--border-strong);
 }
 
 .col-bar {
@@ -523,7 +533,7 @@ button:hover:not(:disabled),
   gap: 12px;
   padding: 14px 16px;
   border-radius: var(--radius-panel);
-  background: rgba(10, 20, 15, 0.92);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
 }
 
@@ -586,7 +596,7 @@ button:hover:not(:disabled),
   width: 100%;
   height: 44px;
   padding: 0 16px;
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
@@ -613,7 +623,7 @@ button:hover:not(:disabled),
   right: 0;
   max-height: 290px;
   overflow-y: auto;
-  background: #0b1610;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-hover);
   border-radius: var(--radius-panel);
   padding: 8px;
@@ -640,8 +650,8 @@ button:hover:not(:disabled),
 
 .col-option:hover,
 .col-option.active {
-  background: rgba(16, 185, 129, 0.22);
-  border-color: rgba(52, 211, 153, 0.5);
+  background: var(--accent-soft);
+  border-color: var(--border-hover);
   color: #ffffff;
   box-shadow: var(--glow-hover);
 }
@@ -652,7 +662,7 @@ button:hover:not(:disabled),
   flex: 0 0 44px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   color: #fff;
   font-size: 21px;
   font-weight: 700;
@@ -662,9 +672,11 @@ button:hover:not(:disabled),
   justify-content: center;
 }
 
+/* Плюсик добавления коллекции остаётся зелёным */
 #new-col-btn {
-  background: linear-gradient(135deg, #10b981, #047857);
-  border-color: rgba(52, 211, 153, 0.68);
+  background: linear-gradient(135deg, var(--fixed-green-start), var(--fixed-green-end)) !important;
+  border-color: var(--fixed-green-border) !important;
+  color: #ffffff !important;
 }
 
 #del-col-btn:not(:disabled),
@@ -694,7 +706,7 @@ button:hover:not(:disabled),
   padding: 0 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   color: #fff;
   min-width: 180px;
 }
@@ -702,7 +714,7 @@ button:hover:not(:disabled),
 #new-col-name:focus,
 #new-col-name:focus-visible {
   outline: none;
-  border-color: #34d399;
+  border-color: var(--accent-bright);
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
@@ -710,8 +722,8 @@ button:hover:not(:disabled),
   height: 44px;
   padding: 0 18px;
   border-radius: var(--radius-control);
-  border: 1px solid rgba(52, 211, 153, 0.6);
-  background: linear-gradient(135deg, #10b981, var(--success));
+  border: 1px solid var(--fixed-green-border);
+  background: linear-gradient(135deg, var(--fixed-green-start), var(--fixed-green-end));
   color: #fff;
   font-weight: 700;
   cursor: pointer;
@@ -724,7 +736,7 @@ button:hover:not(:disabled),
   max-width: 280px;
   padding: 8px;
   border-radius: var(--radius-panel);
-  background: #0b1610;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-hover);
   box-shadow: var(--shadow-card);
   display: flex;
@@ -738,7 +750,7 @@ button:hover:not(:disabled),
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid transparent;
-  background: rgba(15, 31, 23, 0.88);
+  background: var(--bg-surface);
   color: #fff;
   font-size: 13px;
   font-weight: 700;
@@ -785,7 +797,7 @@ button:hover:not(:disabled),
   padding: 0;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
-  background: rgba(10, 20, 15, 0.96);
+  background: var(--bg-elevated);
   color: #fff;
   display: inline-flex;
   align-items: center;
@@ -802,8 +814,8 @@ button:hover:not(:disabled),
 
 .iptv-icon-btn.active,
 .view-mode-btn.active {
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
-  border-color: rgba(110, 231, 183, 0.72);
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+  border-color: var(--border-strong);
   box-shadow: 0 0 16px var(--accent-glow);
 }
 
@@ -817,7 +829,7 @@ button:hover:not(:disabled),
 
 .kp-table thead th {
   padding: 10px 14px;
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 800;
@@ -858,7 +870,7 @@ button:hover:not(:disabled),
 
 .kp-table tbody tr td {
   padding: 12px 14px;
-  background: linear-gradient(180deg, rgba(15, 30, 22, 0.97), rgba(8, 16, 12, 0.98));
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-base));
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
@@ -887,13 +899,13 @@ button:hover:not(:disabled),
 
 .kp-table tbody tr:hover {
   transform: translateY(-2px);
-  filter: drop-shadow(0 0 14px var(--row-hover-shadow, rgba(16, 185, 129, 0.34)));
+  filter: drop-shadow(0 0 14px var(--row-hover-shadow));
 }
 
 .kp-table tbody tr:hover td {
   border-top-color: var(--border-hover);
   border-bottom-color: var(--border-hover);
-  background: linear-gradient(180deg, rgba(20, 40, 30, 0.98), rgba(10, 21, 16, 0.99));
+  background: linear-gradient(180deg, var(--bg-hover), var(--bg-elevated));
 }
 
 .kp-table tbody tr:hover td:first-child {
@@ -904,7 +916,6 @@ button:hover:not(:disabled),
   border-right-color: var(--border-hover);
 }
 
-/* Поочерёдное скрытие столбцов при сужении (Категория -> Год -> Рейтинг) */
 @media (max-width: 1120px) {
   .kp-table thead th:nth-child(4),
   .kp-table tbody tr td:nth-child(4) {
@@ -968,7 +979,7 @@ button:hover:not(:disabled),
   flex: 0 0 123px;
   object-fit: cover;
   border-radius: 10px;
-  border: 1px solid rgba(16, 185, 129, 0.22);
+  border: 1px solid var(--border-subtle);
 }
 
 .poster-empty {
@@ -976,8 +987,8 @@ button:hover:not(:disabled),
   height: 183px;
   flex: 0 0 123px;
   border-radius: 10px;
-  background: rgba(10, 20, 15, 0.8);
-  border: 1px solid rgba(16, 185, 129, 0.2);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1008,13 +1019,13 @@ button:hover:not(:disabled),
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  color: #a7f3d0;
-  background: rgba(16, 185, 129, 0.18);
-  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-hover);
   white-space: nowrap;
 }
 
-/* Карточки — сетка до 6 в строку */
+/* Карточки */
 .kp-cards-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -1023,7 +1034,7 @@ button:hover:not(:disabled),
 }
 
 .kp-card {
-  background: linear-gradient(180deg, rgba(16, 32, 24, 0.97), rgba(8, 16, 12, 0.99));
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-base));
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   padding: 11px;
@@ -1090,7 +1101,7 @@ button:hover:not(:disabled),
   aspect-ratio: 2 / 3;
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid rgba(16, 185, 129, 0.22);
+  border: 1px solid var(--border-subtle);
 }
 
 .kp-card-poster {
@@ -1108,7 +1119,7 @@ button:hover:not(:disabled),
   justify-content: center;
   color: var(--muted);
   font-size: 13px;
-  background: rgba(10, 20, 15, 0.78);
+  background: var(--bg-elevated);
 }
 
 .kp-card-actions {
@@ -1150,7 +1161,7 @@ button:hover:not(:disabled),
 }
 
 .watch-btn {
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
 }
 
 .col-btn,
@@ -1164,11 +1175,12 @@ button:hover:not(:disabled),
   cursor: not-allowed;
 }
 
+/* Галочка / кнопка добавления в коллекцию остаётся зелёной */
 .col-btn.added,
 .col-btn:disabled.added {
-  background: linear-gradient(135deg, #10b981, #047857);
-  border-color: rgba(52, 211, 153, 0.88);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--fixed-green-start), var(--fixed-green-end)) !important;
+  border-color: var(--fixed-green-border) !important;
+  color: #ffffff !important;
   cursor: default;
   opacity: 1;
 }
@@ -1181,9 +1193,9 @@ button:hover:not(:disabled),
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  border: 1px solid rgba(52, 211, 153, 0.48);
-  background: rgba(15, 31, 23, 0.92);
-  color: #a7f3d0;
+  border: 1px solid var(--border-hover);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   font-weight: 800;
   cursor: pointer;
 }
@@ -1198,11 +1210,10 @@ button:hover:not(:disabled),
   border-color: var(--border-strong) !important;
 }
 
-/* Скелетоны и пустые состояния */
 .skeleton-card {
   height: 360px;
   border-radius: var(--radius-card);
-  background: linear-gradient(90deg, rgba(14, 28, 21, 0.7), rgba(24, 52, 38, 0.85), rgba(14, 28, 21, 0.7));
+  background: linear-gradient(90deg, var(--bg-elevated), var(--bg-hover), var(--bg-elevated));
   background-size: 200% 100%;
   animation: shimmer 1.2s infinite ease-in-out;
   border: 1px solid var(--border-subtle);
@@ -1216,7 +1227,7 @@ button:hover:not(:disabled),
 .empty-state-card {
   padding: 28px 22px;
   border-radius: var(--radius-card);
-  background: rgba(10, 20, 15, 0.9);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   text-align: center;
   display: flex;
@@ -1267,7 +1278,7 @@ button:hover:not(:disabled),
   width: 100%;
   padding: 11px 12px;
   border-radius: 16px;
-  background: linear-gradient(180deg, rgba(16, 32, 24, 0.97), rgba(8, 16, 12, 0.99));
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-base));
   border: 1px solid var(--border-subtle);
   transition: border-color 200ms var(--ease-spring), transform 180ms var(--ease-spring), box-shadow 220ms var(--ease-spring);
 }
@@ -1285,7 +1296,7 @@ button:hover:not(:disabled),
   flex: 0 0 102px;
   border-radius: 11px;
   overflow: hidden;
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  border: 1px solid var(--border-subtle);
 }
 
 .mobile-poster-num {
@@ -1296,7 +1307,7 @@ button:hover:not(:disabled),
   padding: 2px 6px;
   border-radius: 7px;
   background: rgba(5, 10, 7, 0.88);
-  color: #a7f3d0;
+  color: var(--text-secondary);
   font-size: 10px;
   font-weight: 800;
 }
@@ -1434,7 +1445,7 @@ button:hover:not(:disabled),
   display: inline-flex;
   align-items: stretch;
   border-radius: var(--radius-control);
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   overflow: hidden;
   max-width: 100%;
@@ -1448,7 +1459,7 @@ button:hover:not(:disabled),
 
 .saved-chip.active {
   border-color: var(--border-strong);
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(6, 95, 70, 0.24));
+  background: linear-gradient(135deg, var(--accent-soft), var(--bg-surface));
 }
 
 .saved-chip .label-btn {
@@ -1468,7 +1479,7 @@ button:hover:not(:disabled),
 .saved-chip > button:last-child {
   width: 34px;
   border: 0;
-  border-left: 1px solid rgba(16, 185, 129, 0.25);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(153, 27, 27, 0.9);
   color: #fff;
   font-size: 16px;
@@ -1483,7 +1494,7 @@ button:hover:not(:disabled),
   padding: 12px 15px;
   margin-bottom: 10px;
   border-radius: var(--radius-panel);
-  background: rgba(10, 20, 15, 0.95);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   transition: border-color 200ms var(--ease-spring), box-shadow 220ms var(--ease-spring), transform 180ms var(--ease-spring);
@@ -1497,7 +1508,7 @@ button:hover:not(:disabled),
 
 .folder-row.active {
   border-color: var(--border-strong);
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
   color: #ffffff;
   box-shadow: 0 0 18px var(--accent-glow);
 }
@@ -1515,7 +1526,7 @@ button:hover:not(:disabled),
   padding: 0 38px 0 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border-subtle);
-  background: rgba(5, 10, 7, 0.94);
+  background: var(--bg-base);
   color: var(--text-primary);
   font-size: 14px;
 }
@@ -1523,7 +1534,7 @@ button:hover:not(:disabled),
 .iptv-search-input:focus,
 .iptv-search-input:focus-visible {
   outline: none;
-  border-color: #34d399;
+  border-color: var(--accent-bright);
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
@@ -1570,7 +1581,7 @@ button:hover:not(:disabled),
   gap: 14px;
   padding: 13px 16px;
   border-radius: var(--radius-card);
-  background: linear-gradient(180deg, rgba(14, 28, 21, 0.96), rgba(9, 18, 13, 0.98));
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-base));
   border: 1px solid var(--border-subtle);
   min-width: 0;
   transition: border-color 200ms var(--ease-spring), box-shadow 220ms var(--ease-spring), transform 180ms var(--ease-spring);
@@ -1624,7 +1635,7 @@ button:hover:not(:disabled),
   height: 50px;
   flex: 0 0 50px;
   border-radius: 12px;
-  border: 1px solid rgba(16, 185, 129, 0.26);
+  border: 1px solid var(--border-subtle);
   align-items: center;
   justify-content: center;
   overflow: hidden;
@@ -1642,8 +1653,8 @@ button:hover:not(:disabled),
   flex: 0 0 38px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: rgba(15, 31, 23, 0.88);
-  color: #34d399;
+  background: var(--bg-surface);
+  color: var(--accent-bright);
   font-size: 18px;
   cursor: pointer;
 }
@@ -1651,8 +1662,8 @@ button:hover:not(:disabled),
 button.primary {
   padding: 10px 16px;
   border-radius: var(--radius-control);
-  border: 1px solid rgba(110, 231, 183, 0.45);
-  background: linear-gradient(135deg, #10b981, var(--accent-end));
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
   color: #fff;
   font-weight: 700;
   font-size: 14px;
@@ -1744,7 +1755,7 @@ button.primary {
   max-width: 780px;
   max-height: 90dvh;
   overflow-y: auto;
-  background: linear-gradient(180deg, #0d1c14, #08110c);
+  background: linear-gradient(180deg, var(--bg-surface), var(--bg-elevated));
   border: 1px solid var(--border-hover);
   border-radius: var(--radius-card);
   padding: 22px;
@@ -1799,7 +1810,7 @@ button.primary {
   background: var(--bg-hover);
 }
 
-/* Кнопка выбора цвета и палитра RAL Classic */
+/* Кнопка выбора цвета и цветовой круг с пипеткой */
 .theme-color-btn {
   display: inline-flex;
   align-items: center;
@@ -1814,73 +1825,47 @@ button.primary {
   flex: 0 0 12px;
 }
 
-.ral-picker-toolbar {
+.wheel-modal {
+  max-width: 490px;
+}
+
+.wheel-toolbar {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 8px;
 }
 
-.ral-native-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-secondary);
+.wheel-eyedropper-btn.active {
+  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+  border-color: var(--border-strong);
+  box-shadow: 0 0 16px var(--accent-glow);
 }
 
-.ral-native-wrap input[type="color"] {
-  width: 44px;
-  height: 36px;
-  padding: 2px;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  cursor: pointer;
+.wheel-mode-hint {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 12px;
 }
 
-.ral-swatches-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  max-height: 290px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.ral-swatch-btn {
+.wheel-canvas-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 10px;
+  justify-content: center;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  background: #050a07;
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
 }
 
-.ral-swatch-btn:hover,
-.ral-swatch-btn.active {
-  border-color: var(--border-strong);
-  box-shadow: var(--glow-hover);
-}
-
-.ral-swatch-color {
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  flex: 0 0 18px;
-}
-
-.ral-swatch-code {
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
+#color-wheel-canvas {
+  width: min(390px, 100%);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  display: block;
+  border-radius: 50%;
 }
 
 @media (max-width: 1480px) {
@@ -1948,9 +1933,5 @@ button.primary {
     bottom: 10px;
     width: calc(100vw - 20px);
     max-height: 34vh;
-  }
-
-  .ral-swatches-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -2,29 +2,19 @@
   "use strict";
 
   var DEFAULT_HEX = "#10b981";
-  var RAL_CLASSIC = [
-    { code: "RAL 1003", name: "Сигнальный жёлтый", hex: "#f7ba0b" },
-    { code: "RAL 1028", name: "Дынно-жёлтый", hex: "#ff9b00" },
-    { code: "RAL 2004", name: "Чистый оранжевый", hex: "#e25303" },
-    { code: "RAL 3000", name: "Огненно-красный", hex: "#a72920" },
-    { code: "RAL 3020", name: "Транспортный красный", hex: "#c1121f" },
-    { code: "RAL 4005", name: "Сине-сиреневый", hex: "#76689a" },
-    { code: "RAL 5002", name: "Ультрамариновый", hex: "#1d3f72" },
-    { code: "RAL 5012", name: "Голубой", hex: "#3b83bd" },
-    { code: "RAL 5015", name: "Небесно-синий", hex: "#2271b3" },
-    { code: "RAL 6001", name: "Изумрудно-зелёный", hex: "#366735" },
-    { code: "RAL 6018", name: "Жёлто-зелёный", hex: "#61993b" },
-    { code: "RAL 6024", name: "Транспортный зелёный", hex: "#2d7f5e" },
-    { code: "RAL 6032", name: "Сигнальный зелёный", hex: "#237f52" },
-    { code: "RAL 7016", name: "Антрацитово-серый", hex: "#383e42" },
-    { code: "RAL 7035", name: "Светло-серый", hex: "#c5c7c4" },
-    { code: "RAL 8017", name: "Шоколадно-коричневый", hex: "#442f29" },
-    { code: "RAL 9005", name: "Глубокий чёрный", hex: "#0e0e10" },
-    { code: "RAL 9010", name: "Чистый белый", hex: "#f1efe7" }
-  ];
-
   var currentHex = DEFAULT_HEX;
+  var draftHex = DEFAULT_HEX;
   var pickerBackdrop = null;
+  var wheelCanvas = null;
+  var wheelCtx = null;
+  var wheelDrawn = false;
+
+  var EYEDROPPER_CURSOR =
+    "url(\"data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>'
+    ) +
+    '") 2 26, crosshair';
 
   function normalizeHex(val) {
     if (!val) return DEFAULT_HEX;
@@ -62,19 +52,106 @@
     return "rgba(" + Math.round(rgb.r) + ", " + Math.round(rgb.g) + ", " + Math.round(rgb.b) + ", " + alpha + ")";
   }
 
+  function hslToRgb(h, s, l) {
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2;
+    var r1 = 0, g1 = 0, b1 = 0;
+
+    if (h >= 0 && h < 60) { r1 = c; g1 = x; }
+    else if (h >= 60 && h < 120) { r1 = x; g1 = c; }
+    else if (h >= 120 && h < 180) { g1 = c; b1 = x; }
+    else if (h >= 180 && h < 240) { g1 = x; b1 = c; }
+    else if (h >= 240 && h < 300) { r1 = x; b1 = c; }
+    else { r1 = c; b1 = x; }
+
+    return {
+      r: (r1 + m) * 255,
+      g: (g1 + m) * 255,
+      b: (b1 + m) * 255
+    };
+  }
+
+  function drawColorWheel() {
+    if (!wheelCanvas || !wheelCtx) return;
+    var size = wheelCanvas.width;
+    var cx = size / 2;
+    var cy = size / 2;
+    var outerR = size * 0.47;
+    var innerR = size * 0.14;
+    var sectors = 48;
+    var rings = 10;
+
+    wheelCtx.clearRect(0, 0, size, size);
+
+    for (var r = 0; r < rings; r++) {
+      var r0 = innerR + ((outerR - innerR) * r) / rings;
+      var r1 = innerR + ((outerR - innerR) * (r + 1)) / rings;
+      var t = r / (rings - 1);
+
+      for (var s = 0; s < sectors; s++) {
+        var a0 = (s / sectors) * Math.PI * 2 - Math.PI / 2;
+        var a1 = ((s + 1) / sectors) * Math.PI * 2 - Math.PI / 2;
+        var hue = (s / sectors) * 360;
+
+        var sat = 0.92;
+        var light;
+        if (t < 0.55) {
+          light = 0.16 + (t / 0.55) * 0.34;
+        } else {
+          light = 0.50 + ((t - 0.55) / 0.45) * 0.38;
+        }
+
+        var rgb = hslToRgb(hue, sat, light);
+
+        wheelCtx.beginPath();
+        wheelCtx.moveTo(cx + Math.cos(a0) * r0, cy + Math.sin(a0) * r0);
+        wheelCtx.arc(cx, cy, r1, a0, a1, false);
+        wheelCtx.arc(cx, cy, r0, a1, a0, true);
+        wheelCtx.closePath();
+        wheelCtx.fillStyle = rgbToHex(rgb.r, rgb.g, rgb.b);
+        wheelCtx.fill();
+
+        wheelCtx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+        wheelCtx.lineWidth = 0.7;
+        wheelCtx.stroke();
+      }
+    }
+
+    for (var i = 0; i < sectors; i++) {
+      var ia0 = (i / sectors) * Math.PI * 2 - Math.PI / 2;
+      var ia1 = ((i + 1) / sectors) * Math.PI * 2 - Math.PI / 2;
+      var irgb = hslToRgb((i / sectors) * 360, 0.95, 0.56);
+      wheelCtx.beginPath();
+      wheelCtx.arc(cx, cy, innerR - 4, ia0, ia1, false);
+      wheelCtx.strokeStyle = rgbToHex(irgb.r, irgb.g, irgb.b);
+      wheelCtx.lineWidth = 7;
+      wheelCtx.stroke();
+    }
+
+    wheelCtx.beginPath();
+    wheelCtx.arc(cx, cy, innerR - 10, 0, Math.PI * 2);
+    wheelCtx.fillStyle = "#050a07";
+    wheelCtx.fill();
+
+    wheelDrawn = true;
+  }
+
   function applyAccentColor(hex, opts) {
     var normalized = normalizeHex(hex);
     currentHex = normalized;
 
     var base = hexToRgb(normalized);
     var black = { r: 5, g: 10, b: 7 };
-    var white = { r: 236, g: 253, b: 245 };
+    var white = { r: 248, g: 250, b: 252 };
 
     var elevated = mixRgb(black, base, 0.14);
     var surface = mixRgb(black, base, 0.24);
     var hover = mixRgb(black, base, 0.34);
-    var accentStart = mixRgb(base, white, 0.14);
-    var accentEnd = mixRgb(base, black, 0.56);
+    var accentStart = mixRgb(base, white, 0.12);
+    var accentEnd = mixRgb(base, black, 0.58);
+    var accentBright = mixRgb(base, white, 0.38);
+    var textPrimary = mixRgb(base, white, 0.88);
     var textSecondary = mixRgb(base, white, 0.72);
     var muted = mixRgb(base, white, 0.46);
     var borderStrong = mixRgb(base, white, 0.35);
@@ -84,10 +161,13 @@
     root.style.setProperty("--bg-elevated", rgbToHex(elevated.r, elevated.g, elevated.b));
     root.style.setProperty("--bg-surface", rgbToHex(surface.r, surface.g, surface.b));
     root.style.setProperty("--bg-hover", rgbToHex(hover.r, hover.g, hover.b));
+    root.style.setProperty("--text-primary", rgbToHex(textPrimary.r, textPrimary.g, textPrimary.b));
     root.style.setProperty("--text-secondary", rgbToHex(textSecondary.r, textSecondary.g, textSecondary.b));
     root.style.setProperty("--muted", rgbToHex(muted.r, muted.g, muted.b));
     root.style.setProperty("--accent-start", rgbToHex(accentStart.r, accentStart.g, accentStart.b));
     root.style.setProperty("--accent-end", rgbToHex(accentEnd.r, accentEnd.g, accentEnd.b));
+    root.style.setProperty("--accent-bright", rgbToHex(accentBright.r, accentBright.g, accentBright.b));
+    root.style.setProperty("--accent-soft", rgbaStr(base, 0.18));
     root.style.setProperty("--accent-glow", rgbaStr(base, 0.48));
     root.style.setProperty("--border-subtle", rgbaStr(base, 0.28));
     root.style.setProperty("--border-hover", rgbaStr(base, 0.82));
@@ -97,16 +177,17 @@
       "0 0 20px " + rgbaStr(base, 0.45) + ", 0 0 6px " + rgbaStr(borderStrong, 0.38)
     );
     root.style.setProperty("--row-hover-shadow", rgbaStr(base, 0.36));
+    root.style.setProperty("--bg-radial-1", rgbaStr(base, 0.24));
+    root.style.setProperty("--bg-radial-2", rgbaStr(accentEnd, 0.30));
+    root.style.setProperty("--bg-radial-3", rgbaStr(base, 0.12));
 
     var dot = document.getElementById("theme-color-dot");
     if (dot) dot.style.background = normalized;
 
-    var nativeInput = document.getElementById("ral-native-picker");
-    if (nativeInput && nativeInput.value.toLowerCase() !== normalized) {
-      nativeInput.value = normalized;
-    }
+    var previewDot = document.getElementById("wheel-preview-dot");
+    if (previewDot) previewDot.style.background = normalized;
 
-    var hexLabel = document.getElementById("ral-current-hex");
+    var hexLabel = document.getElementById("wheel-current-hex");
     if (hexLabel) hexLabel.textContent = normalized.toUpperCase();
 
     if (!opts || !opts.skipPersist) {
@@ -128,6 +209,22 @@
     });
   }
 
+  function sampleWheelPixel(clientX, clientY) {
+    if (!wheelCanvas || !wheelCtx) return null;
+    var rect = wheelCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+
+    var x = Math.floor(((clientX - rect.left) / rect.width) * wheelCanvas.width);
+    var y = Math.floor(((clientY - rect.top) / rect.height) * wheelCanvas.height);
+    if (x < 0 || y < 0 || x >= wheelCanvas.width || y >= wheelCanvas.height) return null;
+
+    var px = wheelCtx.getImageData(x, y, 1, 1).data;
+    if (!px || px[3] < 40) return null;
+    if (px[0] < 14 && px[1] < 18 && px[2] < 14) return null;
+
+    return rgbToHex(px[0], px[1], px[2]);
+  }
+
   function ensureModal() {
     if (pickerBackdrop) return pickerBackdrop;
 
@@ -135,20 +232,19 @@
     backdrop.id = "ral-modal-backdrop";
     backdrop.className = "auth-modal-backdrop";
     backdrop.innerHTML =
-      '<div class="auth-modal" style="max-width:540px;">' +
+      '<div class="auth-modal wheel-modal">' +
         '<div class="auth-modal-head">' +
-          '<h3>Палитра RAL Classic и пипетка</h3>' +
+          '<h3>Палитра цветов</h3>' +
           '<button type="button" id="ral-modal-close" class="info-close-btn">&times;</button>' +
         '</div>' +
-        '<div class="ral-picker-toolbar">' +
-          '<label class="ral-native-wrap" for="ral-native-picker">' +
-            '<span>Точный цвет:</span>' +
-            '<input type="color" id="ral-native-picker" value="' + DEFAULT_HEX + '">' +
-          '</label>' +
-          '<button type="button" id="ral-eyedropper-btn" class="auth-btn">Пипетка экрана</button>' +
-          '<span id="ral-current-hex" class="account-tag">#10B981</span>' +
+        '<div class="wheel-toolbar">' +
+          '<span id="wheel-preview-dot" class="theme-color-dot"></span>' +
+          '<span id="wheel-current-hex" class="account-tag">#10B981</span>' +
         '</div>' +
-        '<div id="ral-swatches-grid" class="ral-swatches-grid"></div>' +
+        '<div class="wheel-mode-hint">Наведите пипетку на сектор круга и нажмите для выбора цвета</div>' +
+        '<div class="wheel-canvas-wrap">' +
+          '<canvas id="color-wheel-canvas" width="420" height="420"></canvas>' +
+        '</div>' +
         '<div class="auth-modal-actions" style="margin-top:16px;">' +
           '<button type="button" id="ral-reset-btn" class="auth-btn">По умолчанию</button>' +
           '<button type="button" id="ral-apply-btn" class="auth-btn primary">Сохранить</button>' +
@@ -158,77 +254,67 @@
     document.body.appendChild(backdrop);
     pickerBackdrop = backdrop;
 
-    var grid = backdrop.querySelector("#ral-swatches-grid");
-    RAL_CLASSIC.forEach(function (item) {
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "ral-swatch-btn";
-      btn.title = item.code + " — " + item.name;
-      btn.innerHTML =
-        '<span class="ral-swatch-color" style="background:' + item.hex + '"></span>' +
-        '<span class="ral-swatch-code">' + item.code + '</span>';
-      btn.addEventListener("click", function () {
-        applyAccentColor(item.hex, { skipPersist: true });
-        highlightSwatch(item.hex);
-      });
-      grid.appendChild(btn);
+    wheelCanvas = backdrop.querySelector("#color-wheel-canvas");
+    wheelCtx = wheelCanvas.getContext("2d", { willReadFrequently: true });
+    wheelCanvas.style.cursor = EYEDROPPER_CURSOR;
+    drawColorWheel();
+
+    wheelCanvas.addEventListener("mousemove", function (ev) {
+      var picked = sampleWheelPixel(ev.clientX, ev.clientY);
+      if (!picked) return;
+      var hoverHex = document.getElementById("wheel-current-hex");
+      var hoverDot = document.getElementById("wheel-preview-dot");
+      if (hoverHex) hoverHex.textContent = picked.toUpperCase();
+      if (hoverDot) hoverDot.style.background = picked;
     });
 
-    backdrop.querySelector("#ral-native-picker").addEventListener("input", function (ev) {
-      applyAccentColor(ev.target.value, { skipPersist: true });
-      highlightSwatch(ev.target.value);
+    wheelCanvas.addEventListener("mouseleave", function () {
+      var hoverHex = document.getElementById("wheel-current-hex");
+      var hoverDot = document.getElementById("wheel-preview-dot");
+      if (hoverHex) hoverHex.textContent = draftHex.toUpperCase();
+      if (hoverDot) hoverDot.style.background = draftHex;
     });
 
-    var eyeBtn = backdrop.querySelector("#ral-eyedropper-btn");
-    if (window.EyeDropper) {
-      eyeBtn.addEventListener("click", function () {
-        var dropper = new window.EyeDropper();
-        dropper.open().then(function (res) {
-          if (res && res.sRGBHex) {
-            applyAccentColor(res.sRGBHex, { skipPersist: true });
-            highlightSwatch(res.sRGBHex);
-          }
-        }).catch(function () {});
-      });
-    } else {
-      eyeBtn.disabled = true;
-      eyeBtn.title = "EyeDropper не поддерживается этим браузером";
-    }
+    wheelCanvas.addEventListener("click", function (ev) {
+      var picked = sampleWheelPixel(ev.clientX, ev.clientY);
+      if (!picked) return;
+      draftHex = picked;
+      applyAccentColor(draftHex, { skipPersist: true });
+    });
 
     backdrop.querySelector("#ral-reset-btn").addEventListener("click", function () {
-      applyAccentColor(DEFAULT_HEX, { skipPersist: true });
-      highlightSwatch(DEFAULT_HEX);
+      draftHex = DEFAULT_HEX;
+      applyAccentColor(draftHex, { skipPersist: true });
     });
 
     backdrop.querySelector("#ral-apply-btn").addEventListener("click", function () {
-      applyAccentColor(currentHex, { skipPersist: false });
+      applyAccentColor(draftHex, { skipPersist: false });
       closeModal();
       if (window.TVApp && typeof window.TVApp.setStatus === "function") {
-        window.TVApp.setStatus("Цвет темы сохранён: " + currentHex.toUpperCase(), "ok", 2500);
+        window.TVApp.setStatus("Цвет темы сохранён: " + draftHex.toUpperCase(), "ok", 2500);
       }
     });
 
-    backdrop.querySelector("#ral-modal-close").addEventListener("click", closeModal);
+    backdrop.querySelector("#ral-modal-close").addEventListener("click", function () {
+      applyAccentColor(currentHex, { skipPersist: true });
+      closeModal();
+    });
+
     backdrop.addEventListener("click", function (ev) {
-      if (ev.target === backdrop) closeModal();
+      if (ev.target === backdrop) {
+        applyAccentColor(currentHex, { skipPersist: true });
+        closeModal();
+      }
     });
 
     return backdrop;
   }
 
-  function highlightSwatch(hex) {
-    if (!pickerBackdrop) return;
-    var norm = normalizeHex(hex);
-    pickerBackdrop.querySelectorAll(".ral-swatch-btn").forEach(function (btn) {
-      var sw = btn.querySelector(".ral-swatch-color");
-      var isMatch = sw && normalizeHex(sw.style.backgroundColor || norm) === norm;
-      btn.classList.toggle("active", Boolean(isMatch));
-    });
-  }
-
   function openModal() {
     var modal = ensureModal();
-    highlightSwatch(currentHex);
+    if (!wheelDrawn) drawColorWheel();
+    draftHex = currentHex;
+    applyAccentColor(draftHex, { skipPersist: true });
     modal.classList.add("open");
   }
 
@@ -258,7 +344,9 @@
 
     if (window.TVApp && typeof window.TVApp.getProfile === "function") {
       var prof = window.TVApp.getProfile();
-      applyAccentColor(prof.accentColor || DEFAULT_HEX, { skipPersist: true });
+      currentHex = normalizeHex(prof.accentColor || DEFAULT_HEX);
+      draftHex = currentHex;
+      applyAccentColor(currentHex, { skipPersist: true });
     } else {
       applyAccentColor(DEFAULT_HEX, { skipPersist: true });
     }
@@ -266,12 +354,17 @@
     if (window.TVApp && typeof window.TVApp.onProfileChange === "function") {
       window.TVApp.onProfileChange(function (prof) {
         mountColorButton();
-        applyAccentColor((prof && prof.accentColor) || DEFAULT_HEX, { skipPersist: true });
+        currentHex = normalizeHex((prof && prof.accentColor) || DEFAULT_HEX);
+        draftHex = currentHex;
+        applyAccentColor(currentHex, { skipPersist: true });
       });
     }
 
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") closeModal();
+      if (ev.key === "Escape") {
+        applyAccentColor(currentHex, { skipPersist: true });
+        closeModal();
+      }
     });
   });
 
