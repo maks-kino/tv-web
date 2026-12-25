@@ -221,9 +221,9 @@ button:hover:not(:disabled),
   white-space: nowrap;
 }
 
-/* Логин авторизованного пользователя остаётся зелёным */
+/* Логин авторизованного пользователя подстраивается под мягкий акцент темы */
 .auth-status .auth-login-ok {
-  color: var(--fixed-green-text) !important;
+  color: var(--semantic-success-text);
   font-weight: 800;
 }
 
@@ -719,11 +719,18 @@ button:hover:not(:disabled),
   justify-content: center;
 }
 
-/* Плюсик добавления коллекции остаётся зелёным */
+/* Плюсик добавления коллекции подстраивается под мягкий акцент темы */
 #new-col-btn {
-  background: linear-gradient(135deg, var(--fixed-green-start), var(--fixed-green-end)) !important;
-  border-color: var(--fixed-green-border) !important;
-  color: #ffffff !important;
+  background: var(--semantic-success-bg);
+  border-color: var(--semantic-success-border);
+  color: var(--semantic-success-text);
+}
+
+#new-col-btn:hover,
+#new-col-btn:focus-visible {
+  background: var(--semantic-success-hover-bg);
+  border-color: var(--semantic-success-hover-border);
+  color: var(--text-primary);
 }
 
 #del-col-btn:not(:disabled),
@@ -777,11 +784,18 @@ button:hover:not(:disabled),
   height: 44px;
   padding: 0 18px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--fixed-green-border);
-  background: linear-gradient(135deg, var(--fixed-green-start), var(--fixed-green-end));
-  color: #fff;
+  border: 1px solid var(--semantic-success-border);
+  background: var(--semantic-success-bg);
+  color: var(--semantic-success-text);
   font-weight: 700;
   cursor: pointer;
+}
+
+#create-col-confirm:hover,
+#create-col-confirm:focus-visible {
+  background: var(--semantic-success-hover-bg);
+  border-color: var(--semantic-success-hover-border);
+  color: var(--text-primary);
 }
 
 .picker-menu {
@@ -1230,12 +1244,12 @@ button:hover:not(:disabled),
   cursor: not-allowed;
 }
 
-/* Галочка / кнопка добавления в коллекцию остаётся зелёной */
+/* Галочка / кнопка добавления в коллекцию подстраивается под мягкий акцент темы */
 .col-btn.added,
 .col-btn:disabled.added {
-  background: linear-gradient(135deg, var(--fixed-green-start), var(--fixed-green-end)) !important;
-  border-color: var(--fixed-green-border) !important;
-  color: #ffffff !important;
+  background: var(--semantic-success-bg);
+  border-color: var(--semantic-success-border);
+  color: var(--semantic-success-text);
   cursor: default;
   opacity: 1;
 }
