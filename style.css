@@ -42,7 +42,7 @@
   --row-hover-shadow: rgba(16, 185, 129, 0.34);
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --font-body: "Manrope", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-display: "Unbounded", "Manrope", "Segoe UI", sans-serif;
+  --font-display: "Syne", "Unbounded", "Manrope", sans-serif;
 }
 
 @supports (color: color-mix(in srgb, red 50%, white)) {
@@ -148,14 +148,14 @@ button:hover:not(:disabled),
 .brand-mark-logo {
   display: inline-flex;
   align-items: center;
-  gap: 11px;
-  padding: 6px 14px 6px 8px;
-  border-radius: var(--radius-panel);
+  gap: 14px;
+  padding: 6px 18px 6px 8px;
+  border-radius: 18px;
   background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02)),
+    linear-gradient(125deg, rgba(255, 255, 255, 0.14), rgba(148, 163, 184, 0.04) 48%, rgba(15, 23, 42, 0.72)),
     var(--bg-elevated);
-  border: 1px solid rgba(226, 232, 240, 0.24);
-  box-shadow: var(--shadow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(226, 232, 240, 0.34);
+  box-shadow: var(--shadow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .brand-emblem {
@@ -166,36 +166,44 @@ button:hover:not(:disabled),
 }
 
 .brand-icon {
-  width: 28px;
-  height: 28px;
+  width: 76px;
+  height: 46px;
   display: block;
-  filter: drop-shadow(0 2px 10px rgba(226, 232, 240, 0.18));
+  filter: drop-shadow(0 4px 14px rgba(226, 232, 240, 0.22));
 }
 
 .logo-wordmark {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
+  display: flex;
+  flex-direction: column;
+  line-height: 1;
   font-family: var(--font-display);
-  font-size: 16px;
-  letter-spacing: 0.04em;
 }
 
 .logo-text-maks {
+  font-size: 23px;
   font-weight: 800;
-  color: #f8fafc;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 58%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .logo-text-tv {
-  font-weight: 600;
-  color: #94a3b8;
-  padding: 1px 6px;
-  margin-left: 3px;
-  border-radius: 6px;
-  background: rgba(148, 163, 184, 0.14);
-  border: 1px solid rgba(203, 213, 225, 0.24);
-  font-size: 12px;
-  letter-spacing: 0.08em;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+.logo-tagline {
+  font-family: var(--font-body);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.26em;
+  color: rgba(226, 232, 240, 0.62);
+  margin-top: 3px;
 }
 
 .main-tabs {
@@ -2070,22 +2078,25 @@ button.primary:focus-visible {
 @media (max-width: 680px) {
   .brand-mark,
   .brand-mark-logo {
-    padding: 5px 11px 5px 7px;
-    gap: 8px;
+    padding: 5px 14px 5px 6px;
+    gap: 10px;
   }
 
   .brand-icon {
-    width: 24px;
-    height: 24px;
+    width: 60px;
+    height: 36px;
   }
 
-  .logo-wordmark {
-    font-size: 14px;
+  .logo-text-maks {
+    font-size: 18px;
   }
 
   .logo-text-tv {
-    font-size: 11px;
-    padding: 1px 5px;
+    font-size: 10px;
+  }
+
+  .logo-tagline {
+    display: none;
   }
 
   .mobile-list-item {
