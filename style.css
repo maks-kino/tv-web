@@ -20,6 +20,7 @@
   --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.58);
   --shadow-card: 0 16px 38px rgba(0, 0, 0, 0.72);
   --glow-hover: 0 0 20px rgba(16, 185, 129, 0.45), 0 0 6px rgba(52, 211, 153, 0.35);
+  --row-hover-shadow: rgba(16, 185, 129, 0.34);
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --font-body: "Manrope", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-display: "Unbounded", "Manrope", "Segoe UI", sans-serif;
@@ -886,7 +887,7 @@ button:hover:not(:disabled),
 
 .kp-table tbody tr:hover {
   transform: translateY(-2px);
-  filter: drop-shadow(0 0 14px rgba(16, 185, 129, 0.34));
+  filter: drop-shadow(0 0 14px var(--row-hover-shadow, rgba(16, 185, 129, 0.34)));
 }
 
 .kp-table tbody tr:hover td {
@@ -1798,6 +1799,90 @@ button.primary {
   background: var(--bg-hover);
 }
 
+/* Кнопка выбора цвета и палитра RAL Classic */
+.theme-color-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theme-color-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  flex: 0 0 12px;
+}
+
+.ral-picker-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ral-native-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.ral-native-wrap input[type="color"] {
+  width: 44px;
+  height: 36px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+
+.ral-swatches-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ral-swatch-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ral-swatch-btn:hover,
+.ral-swatch-btn.active {
+  border-color: var(--border-strong);
+  box-shadow: var(--glow-hover);
+}
+
+.ral-swatch-color {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex: 0 0 18px;
+}
+
+.ral-swatch-code {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 @media (max-width: 1480px) {
   .kp-cards-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1863,5 +1948,9 @@ button.primary {
     bottom: 10px;
     width: calc(100vw - 20px);
     max-height: 34vh;
+  }
+
+  .ral-swatches-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
