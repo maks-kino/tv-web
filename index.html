@@ -1,167 +1,138 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050a07" />
   <title>MaksTV</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=54">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=2" />
+  <link rel="apple-touch-icon" href="favicon.svg?v=2" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=56" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <script src="config.js?v=54"></script>
+  <script src="auth.js?v=54"></script>
+  <script src="apps.js?v=54"></script>
+  <script src="movies.js?v=54"></script>
+  <script src="iptv.js?v=54"></script>
+  <script src="theme.js?v=3"></script>
 </head>
 <body>
   <header class="app-header">
     <div class="brand-lockup">
-      <span class="brand-mark">MaksTV</span>
+      <div class="brand-mark brand-mark-logo" aria-label="MaksTV">
+        <span class="brand-emblem" aria-hidden="true">
+          <svg class="brand-icon" viewBox="0 0 64 64" width="28" height="28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="maksRim" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#ffffff"/>
+                <stop offset="50%" stop-color="#cbd5e1"/>
+                <stop offset="100%" stop-color="#475569"/>
+              </linearGradient>
+              <linearGradient id="maksPlay" x1="10%" y1="12%" x2="92%" y2="88%">
+                <stop offset="0%" stop-color="#f8fafc"/>
+                <stop offset="58%" stop-color="#94a3b8"/>
+                <stop offset="100%" stop-color="#334155"/>
+              </linearGradient>
+            </defs>
+            <rect x="3" y="3" width="58" height="58" rx="17" fill="rgba(15, 23, 42, 0.72)" stroke="url(#maksRim)" stroke-width="2.2"/>
+            <path d="M20 17.5C20 15.5 22.2 14.3 23.9 15.3L47.1 29.8C48.7 30.8 48.7 33.2 47.1 34.2L23.9 48.7C22.2 49.7 20 48.5 20 46.5V17.5Z" fill="url(#maksPlay)"/>
+            <path d="M25 23.2L39.2 32L25 40.8V23.2Z" fill="#090d10"/>
+            <circle cx="44.5" cy="19.5" r="3" fill="#ffffff"/>
+          </svg>
+        </span>
+        <span class="logo-wordmark">
+          <span class="logo-text-maks">MAKS</span><span class="logo-text-tv">TV</span>
+        </span>
+      </div>
       <nav class="main-tabs" aria-label="Разделы">
-        <button type="button" id="tab-movies" class="tab-btn active" data-tab="movies">Фильмы и сериалы</button>
-        <button type="button" id="tab-iptv" class="tab-btn" data-tab="iptv">Каналы</button>
+        <button type="button" id="tab-movies" class="tab-btn active">Фильмы и сериалы</button>
+        <button type="button" id="tab-iptv" class="tab-btn">Каналы</button>
       </nav>
     </div>
 
-    <div class="auth-bar" id="auth-bar">
-      <div class="auth-status" id="auth-status">Гость</div>
-      <div class="auth-controls" id="auth-guest-controls">
-        <button type="button" id="auth-login-btn" class="auth-btn primary">Войти</button>
-        <button type="button" id="auth-register-btn" class="auth-btn">Регистрация</button>
-      </div>
-      <div class="auth-controls hidden" id="auth-user-controls">
-        <button type="button" id="auth-logout-btn" class="auth-btn danger">Выйти</button>
-      </div>
+    <div class="auth-bar">
+      <span id="auth-status" class="auth-status">Гость</span>
+      <div id="auth-controls" class="auth-controls"></div>
     </div>
   </header>
 
-  <div id="auth-modal-backdrop" class="auth-modal-backdrop" aria-hidden="true">
-    <div class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
-      <div class="auth-modal-head">
-        <h3 id="auth-modal-title">Вход</h3>
-        <button type="button" id="auth-modal-close" class="info-close-btn" title="Закрыть">×</button>
-      </div>
-      <form id="auth-modal-form" class="auth-modal-form">
-        <label class="auth-field">
-          <span>Логин</span>
-          <input type="text" id="auth-login-input" class="auth-input-full" placeholder="Любой логин (русские или латинские)" autocomplete="username" required>
-        </label>
-        <label class="auth-field">
-          <span>Пароль</span>
-          <input type="password" id="auth-pass-input" class="auth-input-full" placeholder="Введите пароль" autocomplete="current-password" required>
-        </label>
-        <div id="auth-modal-error" class="auth-modal-error hidden"></div>
-        <div class="auth-modal-actions">
-          <button type="submit" id="auth-modal-submit" class="auth-btn primary">Войти</button>
-          <button type="button" id="auth-modal-cancel" class="auth-btn">Отмена</button>
-        </div>
-      </form>
-    </div>
-  </div>
+  <div id="status-banner" class="status-banner" role="status" aria-live="polite"></div>
 
-  <div id="confirm-modal-backdrop" class="auth-modal-backdrop" aria-hidden="true">
-    <div class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
-      <div class="auth-modal-head">
-        <h3 id="confirm-modal-title">Удаление коллекции</h3>
-        <button type="button" id="confirm-modal-close" class="info-close-btn" title="Закрыть">×</button>
-      </div>
-      <p id="confirm-modal-text" class="confirm-modal-text">Вы действительно хотите удалить эту коллекцию?</p>
-      <div class="auth-modal-actions">
-        <button type="button" id="confirm-modal-ok" class="auth-btn danger">Удалить</button>
-        <button type="button" id="confirm-modal-cancel" class="auth-btn">Отмена</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="statusBanner" class="status-banner" role="status"></div>
-
-  <section id="viewMovies">
-    <div class="search-cluster">
+  <main id="movies-view">
+    <section class="search-cluster" aria-label="Поиск фильмов">
       <div class="kp-search-inline-row">
         <div class="kp-search-input-box">
-          <input type="text" id="q" placeholder="Поиск фильмов и сериалов...">
-          <button type="button" id="clear-q" class="clear-q-btn" title="Очистить">×</button>
+          <input id="q" type="search" placeholder="Поиск фильма или сериала..." autocomplete="off" />
+          <button type="button" id="clear-q-btn" class="clear-q-btn" title="Очистить">&times;</button>
         </div>
         <button type="button" id="go">Найти</button>
       </div>
-      <div class="feed-segmented" role="group" aria-label="Подборки">
-        <button type="button" id="new-releases-btn" class="top-feed-btn">Премьеры</button>
-        <button type="button" id="popular-btn" class="top-feed-btn">Популярное</button>
+      <div class="feed-segmented">
+        <button type="button" id="feed-top" class="top-feed-btn active-feed">Популярное</button>
+        <button type="button" id="feed-new" class="top-feed-btn">Новинки</button>
       </div>
-    </div>
+    </section>
 
-    <div class="col-bar">
-      <div id="col-dropdown" class="col-dropdown">
-        <button type="button" id="col-trigger" aria-expanded="false">
-          <span id="col-trigger-label">Выберите коллекцию</span>
-          <span>▾</span>
+    <section class="col-bar" aria-label="Коллекции">
+      <div class="col-dropdown">
+        <button type="button" id="col-trigger">
+          <span id="col-trigger-label">Коллекции</span>
+          <span>&#9662;</span>
         </button>
-        <div id="col-list"></div>
+        <div id="col-list" role="listbox"></div>
       </div>
-
       <button type="button" id="new-col-btn" class="sq-btn" title="Новая коллекция">+</button>
-      <button type="button" id="del-col-btn" class="sq-btn" title="Удалить коллекцию" disabled>−</button>
-
+      <button type="button" id="del-col-btn" class="sq-btn" title="Удалить коллекцию" disabled>&times;</button>
       <div id="new-col-wrap">
-        <input type="text" id="new-col-name" placeholder="Название коллекции">
+        <input id="new-col-name" type="text" placeholder="Название коллекции" />
         <button type="button" id="create-col-confirm">Создать</button>
       </div>
+    </section>
 
-      <button type="button" id="back-search-btn" class="bar-action-btn hidden">К результатам</button>
-    </div>
-
-    <div id="results-toolbar" class="results-toolbar">
+    <section id="results-toolbar" class="results-toolbar">
       <div class="toolbar-left">
-        <div id="results-count"></div>
-        <div class="view-switch">
-          <button type="button" id="view-list-btn" class="view-mode-btn active">Список</button>
-          <button type="button" id="view-cards-btn" class="view-mode-btn">Карточки</button>
-        </div>
+        <span id="results-count"></span>
       </div>
-    </div>
-
-    <div id="out"></div>
-    <div id="movies-pagination" class="pagination-bar hidden"></div>
-  </section>
-
-  <section id="viewIptv" class="hidden">
-    <div id="iptv-container">
-      <div id="uploadControls" class="col-bar">
-        <input type="file" id="fileInput" accept=".m3u,.m3u8" style="display:none">
-        <button type="button" id="btnUploadFile" class="bar-action-btn">Загрузить с устройства</button>
-        <input type="text" id="urlInput" class="auth-input" style="width:280px" placeholder="Ссылка на M3U / M3U8">
-        <button type="button" id="btnLoadUrl" class="bar-action-btn">Загрузить по ссылке</button>
+      <div class="view-switch">
+        <button type="button" id="view-table-btn" class="view-mode-btn active" title="Список">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>
+        </button>
+        <button type="button" id="view-cards-btn" class="view-mode-btn" title="Карточки">
+          <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg>
+        </button>
       </div>
+    </section>
 
-      <div id="activeSourceBox" class="col-bar hidden">
-        <div class="iptv-source-top">
-          <span id="activeSourceText" class="account-tag"></span>
-          <div id="iptvSearchSlot" class="iptv-search-slot"></div>
-        </div>
-        <div class="iptv-source-row">
-          <button type="button" id="btnClearSource" class="bar-action-btn">Сменить источник</button>
-          <button type="button" id="btnToggleErrors" class="bar-action-btn">Показать ошибки</button>
-          <div id="iptvPageErrorStack" class="iptv-error-stack"></div>
-        </div>
-      </div>
+    <div id="results-container"></div>
+    <div id="pagination-bar" class="pagination-bar"></div>
+  </main>
 
-      <div id="savedPlaylistsBar"></div>
-
-      <div class="iptv-layout">
-        <aside>
-          <h3>Папки</h3>
-          <div id="folderList"></div>
-        </aside>
-
-        <main>
-          <div class="iptv-channels-header">
-            <h3 id="channelColTitle">Каналы (0)</h3>
-            <button type="button" id="btnViewList" class="view-mode-btn" aria-label="Список" title="Список"></button>
-            <button type="button" id="btnViewGrid" class="view-mode-btn" aria-label="Плитка" title="Плитка"></button>
+  <section id="iptv-view" class="hidden" aria-label="IPTV каналы">
+    <div id="activeSourceBox" class="col-bar">
+      <div class="iptv-source-top">
+        <div id="savedPlaylistsBar"></div>
+        <div class="iptv-search-slot">
+          <div class="iptv-search-wrap">
+            <input id="iptvSearchInput" class="iptv-search-input" type="search" placeholder="Поиск канала..." autocomplete="off" />
+            <button type="button" id="iptvSearchClear" class="iptv-search-clear" title="Очистить">&times;</button>
           </div>
-          <div id="channelList"></div>
-        </main>
+        </div>
+      </div>
+      <div class="iptv-source-row">
+        <button type="button" id="btnToggleErrors" class="bar-action-btn">Ошибки</button>
+        <pre id="iptvErrorStack" class="iptv-error-stack"></pre>
       </div>
     </div>
+    <div id="iptv-container"></div>
   </section>
 
-  <div id="playerStage">
+  <div id="playerStage" aria-label="Плеер">
     <div id="osdBadge" class="osd-badge">
       <div id="osdTitle" class="osd-title"></div>
       <div id="osdSub" class="osd-sub"></div>
@@ -171,40 +142,12 @@
 
   <div id="info-modal-backdrop" class="info-modal-backdrop">
     <div class="info-modal">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;">
-        <div>
-          <h2 id="info-modal-title" style="margin:0;"></h2>
-          <div id="info-modal-sub" style="color:#6ee7b7;margin-top:4px;"></div>
-        </div>
-        <button type="button" id="info-modal-close" class="info-close-btn">×</button>
+      <div class="auth-modal-head">
+        <h3 id="info-modal-title"></h3>
+        <button type="button" id="info-modal-close" class="info-close-btn">&times;</button>
       </div>
-      <div class="info-modal-body">
-        <img id="info-modal-poster" class="info-poster" alt="">
-        <div>
-          <div id="info-modal-tags" class="info-tags"></div>
-          <div id="info-modal-slogan" class="info-slogan"></div>
-          <p id="info-modal-desc" style="line-height:1.55;margin-top:12px;"></p>
-        </div>
-      </div>
+      <div id="info-modal-body" class="info-modal-body"></div>
     </div>
   </div>
-
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-  <script>
-    if (!window.Hls) {
-      var s = document.createElement("script");
-      s.src = "https://unpkg.com/hls.js@1.5.17/dist/hls.min.js";
-      document.head.appendChild(s);
-    }
-  </script>
-  <script src="config.js?v=54"></script>
-  <script src="auth.js?v=54"></script>
-  <script src="apps.js?v=54"></script>
-  <script src="movies.js?v=54"></script>
-  <script src="iptv.js?v=54"></script>
-  <script src="theme.js?v=2"></script>
 </body>
 </html>
