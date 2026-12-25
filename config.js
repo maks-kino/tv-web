@@ -27,7 +27,11 @@ window.TV_CONFIG = {
     seasonsCache: "kp_tv_cache_seasons_v1",
     guestProfile: "kp_tv_guest_profile_v1",
     detailsTtlMs: 48 * 60 * 60 * 1000,
-    seasonsTtlMs: 24 * 60 * 60 * 1000
+    seasonsTtlMs: 24 * 60 * 60 * 1000,
+    auth: {
+      localUsers: "maxtv_local_users_v1",
+      localLogin: "maxtv_local_login_v1"
+    }
   },
   firebase: {
     apiKey: "AIzaSyAOQMDfsJm__BVXjEz97GHcflWPkL_fj6M",

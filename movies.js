@@ -57,7 +57,14 @@
   function isMobile() {
     return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 680;
   }
-  function effMode() { return isMobile() ? "list" : viewMode; }
+  function effMode() { return (isMobile() && viewMode === "list") ? "list" : viewMode; }
+
+  function syncFeedButtons() {
+    var newRelBtn = el("new-releases-btn");
+    var popBtn = el("popular-btn");
+    if (newRelBtn) newRelBtn.classList.toggle("active-feed", feedMode === "premieres" && activeView === "search");
+    if (popBtn) popBtn.classList.toggle("active-feed", feedMode === "popular" && activeView === "search");
+  }
 
   function syncBackSearchButton() {
     var btn = el("back-search-btn");
@@ -65,6 +72,74 @@
     var hasSearchResults = Array.isArray(lastRows) && lastRows.length > 0;
     var inCollection = activeView !== "search";
     btn.classList.toggle("hidden", !(hasSearchResults && inCollection));
+  }
+
+  function renderSkeletons() {
+    var out = el("out");
+    var pag = el("movies-pagination");
+    if (pag) pag.classList.add("hidden");
+    if (!out) return;
+    var grid = document.createElement("div");
+    grid.className = "kp-cards-grid";
+    for (var i = 0; i < 6; i++) {
+      var sk = document.createElement("div");
+      sk.className = "skeleton-card";
+      grid.appendChild(sk);
+    }
+    out.innerHTML = "";
+    out.appendChild(grid);
+  }
+
+  function renderEmptyState(title, desc, actionLabel, onAction) {
+    var out = el("out");
+    if (!out) return;
+    out.innerHTML = "";
+    var box = document.createElement("div");
+    box.className = "empty-state-card";
+    box.innerHTML =
+      '<div class="empty-state-title">' + escapeHtml(title) + "</div>" +
+      '<div class="empty-state-desc">' + escapeHtml(desc) + "</div>";
+    if (actionLabel && typeof onAction === "function") {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bar-action-btn";
+      btn.textContent = actionLabel;
+      btn.addEventListener("click", onAction);
+      box.appendChild(btn);
+    }
+    out.appendChild(box);
+  }
+
+  function renderPagination(isCol) {
+    var pag = el("movies-pagination");
+    if (!pag) return;
+    if (isCol || feedMode === "premieres" || totalPages <= 1) {
+      pag.classList.add("hidden");
+      pag.innerHTML = "";
+      return;
+    }
+    pag.classList.remove("hidden");
+    pag.innerHTML = "";
+
+    var prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "bar-action-btn";
+    prevBtn.textContent = "← Назад";
+    prevBtn.disabled = currentPage <= 1 || isLoading;
+    prevBtn.addEventListener("click", function () { fetchFeed(currentPage - 1, false); });
+
+    var label = document.createElement("span");
+    label.className = "pagination-label";
+    label.textContent = "Страница " + currentPage + " из " + totalPages;
+
+    var nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "bar-action-btn";
+    nextBtn.textContent = "Далее →";
+    nextBtn.disabled = currentPage >= totalPages || isLoading;
+    nextBtn.addEventListener("click", function () { fetchFeed(currentPage + 1, false); });
+
+    pag.append(prevBtn, label, nextBtn);
   }
 
   function openConfirmModal(opts, onConfirm) {
@@ -135,15 +210,6 @@
     return m ? parseFloat(m[0]) : NaN;
   }
 
-  function getCategories(rows) {
-    var map = Object.create(null);
-    (rows || []).forEach(function (r) {
-      var c = String((r && r.category) || "").trim();
-      if (c) map[c] = true;
-    });
-    return Object.keys(map).sort(function (a, b) { return a.localeCompare(b, "ru"); });
-  }
-
   function getCurrentSourceRows() {
     if (activeView !== "search") {
       var col = findCol(activeView);
@@ -157,9 +223,14 @@
     if (categoryFilter) {
       list = list.filter(function (r) { return String(r.category || "").trim() === categoryFilter; });
     }
-    if ((sortKey === "year" || sortKey === "rating") && sortDir) {
+    if (sortKey && sortDir) {
       var factor = sortDir === "asc" ? 1 : -1;
       list.sort(function (a, b) {
+        if (sortKey === "category") {
+          var cmpCat = String(a.category || "").localeCompare(String(b.category || ""), "ru");
+          if (cmpCat !== 0) return cmpCat * factor;
+          return String(a.title || "").localeCompare(String(b.title || ""), "ru");
+        }
         var na = parseNum(a[sortKey]);
         var nb = parseNum(b[sortKey]);
         var aEmpty = Number.isNaN(na);
@@ -176,22 +247,11 @@
 
   function cycleHeader(key) {
     var sourceRows = getCurrentSourceRows();
-    if (key === "category") {
-      var cats = getCategories(sourceRows);
-      if (!cats.length) categoryFilter = "";
-      else if (!categoryFilter) categoryFilter = cats[0];
-      else {
-        var idx = cats.indexOf(categoryFilter);
-        categoryFilter = (idx >= 0 && idx + 1 < cats.length) ? cats[idx + 1] : "";
-      }
-      sortKey = categoryFilter ? "category" : "";
-      sortDir = "";
-    } else if (key === "year" || key === "rating") {
-      categoryFilter = "";
-      if (sortKey !== key) { sortKey = key; sortDir = "desc"; }
-      else if (sortDir === "desc") { sortDir = "asc"; }
-      else { sortKey = ""; sortDir = ""; }
-    }
+    if (sortKey !== key) { sortKey = key; sortDir = key === "category" ? "asc" : "desc"; }
+    else if (sortDir === "desc") { sortDir = "asc"; }
+    else if (sortDir === "asc" && key === "category") { sortKey = ""; sortDir = ""; }
+    else if (sortDir === "asc") { sortKey = ""; sortDir = ""; }
+    else { sortDir = "desc"; }
     var isCol = activeView !== "search";
     renderRows(sourceRows, isCol, isCol ? sourceRows.length : lastTotal);
   }
@@ -199,8 +259,8 @@
   function headerLabel(key) {
     if (key === "year") return sortKey !== "year" || !sortDir ? "Год ↕" : (sortDir === "desc" ? "Год ↓" : "Год ↑");
     if (key === "rating") return sortKey !== "rating" || !sortDir ? "Рейтинг ↕" : (sortDir === "desc" ? "Рейтинг ↓" : "Рейтинг ↑");
-    if (key === "category") return categoryFilter ? ("Категория: " + escapeHtml(categoryFilter) + " ↕") : "Категория ↕";
-    return "";
+    if (key === "category") return sortKey !== "category" || !sortDir ? "Категория ↕" : (sortDir === "asc" ? "Категория ↑" : "Категория ↓");
+    return "Категория";
   }
 
   function loadCache(key) {
@@ -251,12 +311,8 @@
       finished = true;
       var isRetryable = err && (err.message === "timeout" || err.message === "network" || /HTTP (401|402|408|429|500|502|503|504)/.test(err.message));
       if (isRetryable && tryNum + 1 < maxTries) {
-        if (apiKeys.length > 1) {
-          keyIdx = (keyIdx + 1) % apiKeys.length;
-        }
-        window.setTimeout(function () {
-          apiGet(url, ok, fail, tryNum + 1);
-        }, 450 * (tryNum + 1));
+        if (apiKeys.length > 1) keyIdx = (keyIdx + 1) % apiKeys.length;
+        window.setTimeout(function () { apiGet(url, ok, fail, tryNum + 1); }, 450 * (tryNum + 1));
         return;
       }
       fail(err);
@@ -356,6 +412,7 @@
     var col = activeView !== "search" ? findCol(activeView) : null;
     if (!col) activeView = "search";
     syncBackSearchButton();
+    syncFeedButtons();
     if (el("col-trigger-label")) {
       el("col-trigger-label").textContent = col ? (col.name + " (" + (col.items || []).length + ")") : "Выберите коллекцию";
     }
@@ -410,6 +467,16 @@
       return true;
     }
     syncCollectionsUi();
+    renderEmptyState(
+      "Каталог готов к поиску",
+      "Введите название фильма или сериала, откройте «Премьеры» или «Популярное» либо выберите коллекцию.",
+      "Открыть популярное",
+      function () {
+        feedMode = "popular";
+        popularPage = 1;
+        fetchFeed(1, false);
+      }
+    );
     return false;
   }
 
@@ -474,7 +541,6 @@
 
   function attachDragHandlers(node, idx) {
     node.draggable = true;
-    node.classList.add("draggable-item");
     node.addEventListener("dragstart", function (ev) {
       dragFromIdx = idx;
       node.classList.add("dragging");
@@ -517,7 +583,6 @@
 
   function attachMobileReorder(cardNode, handleNode, idx) {
     if (!handleNode) return;
-
     function beginDrag(clientY) {
       touchDragFromIdx = idx;
       touchTargetIdx = idx;
@@ -526,7 +591,6 @@
       cardNode.classList.add("dragging");
       setCollectionScrollLock(true);
     }
-
     function updateDrag(clientY) {
       if (!touchActive || touchDragFromIdx === -1) return;
       var targetIdx = findCardIdxByY(clientY);
@@ -539,7 +603,6 @@
         }
       }
     }
-
     function endDrag() {
       if (!touchActive) return;
       var from = touchDragFromIdx;
@@ -551,34 +614,23 @@
         n.classList.remove("dragging", "touch-drag-over");
       });
       setCollectionScrollLock(false);
-      if (from !== -1 && to !== -1 && from !== to) {
-        moveInCol(from, to);
-      }
+      if (from !== -1 && to !== -1 && from !== to) moveInCol(from, to);
     }
-
     handleNode.addEventListener("touchstart", function (ev) {
-      if (!ev.touches || !ev.touches.length) return;
-      beginDrag(ev.touches[0].clientY);
+      if (ev.touches && ev.touches.length) beginDrag(ev.touches[0].clientY);
     }, { passive: true });
-
     handleNode.addEventListener("touchmove", function (ev) {
       if (!touchActive || !ev.touches || !ev.touches.length) return;
       ev.preventDefault();
       updateDrag(ev.touches[0].clientY);
     }, { passive: false });
-
     handleNode.addEventListener("touchend", endDrag, { passive: true });
     handleNode.addEventListener("touchcancel", endDrag, { passive: true });
-
     handleNode.addEventListener("mousedown", function (ev) {
       if (ev.button !== 0) return;
       ev.preventDefault();
       beginDrag(ev.clientY);
-
-      function onMouseMove(mEv) {
-        if (!touchActive) return;
-        updateDrag(mEv.clientY);
-      }
+      function onMouseMove(mEv) { if (touchActive) updateDrag(mEv.clientY); }
       function onMouseUp() {
         document.removeEventListener("mousemove", onMouseMove);
         document.removeEventListener("mouseup", onMouseUp);
@@ -659,9 +711,8 @@
       renderInfoModal(item, item.seasonsText || "");
     };
 
-    if (cachedDetail) {
-      applyDetail(cachedDetail);
-    } else {
+    if (cachedDetail) applyDetail(cachedDetail);
+    else {
       apiGet(endpoints.filmDetail + encodeURIComponent(id), function (d) {
         dCache[id] = { ts: Date.now(), data: d };
         saveCache(DETAILS_CACHE_KEY, dCache);
@@ -683,9 +734,8 @@
       }
     };
 
-    if (cachedSeasons) {
-      applySeasons(cachedSeasons);
-    } else {
+    if (cachedSeasons) applySeasons(cachedSeasons);
+    else {
       apiGet(endpoints.filmDetail + encodeURIComponent(id) + "/seasons", function (sData) {
         sCache[id] = { ts: Date.now(), data: sData };
         saveCache(SEASONS_CACHE_KEY, sCache);
@@ -697,6 +747,7 @@
   function renderRows(rawRows, isCol, total) {
     closePicker();
     syncBackSearchButton();
+    syncFeedButtons();
     var out = el("out");
     if (!out) return;
     out.innerHTML = "";
@@ -707,10 +758,21 @@
     renderMoviesViewIcons(mode);
     if (el("results-toolbar")) el("results-toolbar").classList.toggle("visible", (rawRows || []).length > 0);
     if (el("results-count")) {
-      var countText = rows.length ? ("Результатов: " + (categoryFilter ? rows.length : (total || rows.length))) : "";
-      el("results-count").textContent = countText;
+      el("results-count").textContent = rows.length
+        ? ("Результатов: " + (categoryFilter ? rows.length : (total || rows.length)))
+        : "";
     }
-    if (!rows.length) return;
+    renderPagination(isCol);
+
+    if (!rows.length) {
+      if (isCol) {
+        renderEmptyState(
+          "Коллекция пуста",
+          "Найдите фильмы или сериалы в поиске и нажмите «+ В коллекцию»."
+        );
+      }
+      return;
+    }
 
     var container = document.createElement("div");
     container.className = mode === "cards" ? "kp-cards-grid" : (mobileList ? "mobile-list-wrap" : "");
@@ -749,7 +811,7 @@
         var posterBox = document.createElement("div");
         posterBox.className = "mobile-poster-box";
         posterBox.innerHTML =
-          '<span class="mobile-poster-num">' + escapeHtml(numText) + '</span>' +
+          '<span class="mobile-poster-num">' + escapeHtml(numText) + "</span>" +
           (hasPoster
             ? '<img class="mobile-poster-img" src="' + escapeHtml(safePoster) + '" alt="">'
             : '<div class="mobile-poster-empty">—</div>');
@@ -761,12 +823,7 @@
         titleEl.className = "mobile-item-title";
         titleEl.textContent = item.title || "";
 
-        var metaParts = [
-          item.year,
-          item.category,
-          item.rating ? "★ " + item.rating : "",
-          item.duration || ""
-        ].filter(hasText);
+        var metaParts = [item.year, item.category, item.rating ? "★ " + item.rating : "", item.duration || ""].filter(hasText);
         var metaEl = document.createElement("div");
         metaEl.className = "mobile-item-meta";
         metaEl.textContent = metaParts.join(" • ");
@@ -805,18 +862,14 @@
         infoMobile.type = "button";
         infoMobile.className = "info-btn";
         infoMobile.textContent = "i";
-        infoMobile.title = "Информация";
         infoMobile.addEventListener("click", function () { openInfo(item); });
         actionsRow.appendChild(infoMobile);
 
-        contentBox.appendChild(titleEl);
-        contentBox.appendChild(metaEl);
-        contentBox.appendChild(actionsRow);
+        contentBox.append(titleEl, metaEl, actionsRow);
 
         if (isCol && !sortKey && !categoryFilter) {
           var moveRow = document.createElement("div");
           moveRow.className = "mobile-move-row";
-
           var upBtn = document.createElement("button");
           upBtn.type = "button";
           upBtn.className = "move-btn";
@@ -835,17 +888,12 @@
           dragHandle.type = "button";
           dragHandle.className = "move-btn mobile-drag-handle";
           dragHandle.textContent = "⠿";
-          dragHandle.title = "Перетащить";
-
-          moveRow.appendChild(upBtn);
-          moveRow.appendChild(downBtn);
-          moveRow.appendChild(dragHandle);
+          moveRow.append(upBtn, downBtn, dragHandle);
           contentBox.appendChild(moveRow);
           attachMobileReorder(mCard, dragHandle, idx);
         }
 
-        mCard.appendChild(posterBox);
-        mCard.appendChild(contentBox);
+        mCard.append(posterBox, contentBox);
         container.appendChild(mCard);
         return;
       }
@@ -861,7 +909,6 @@
       infoBtn.type = "button";
       infoBtn.className = "info-btn";
       infoBtn.textContent = "i";
-      infoBtn.title = "Информация";
       infoBtn.addEventListener("click", function () { openInfo(item); });
 
       var act = document.createElement("div");
@@ -873,7 +920,6 @@
         addBtn.type = "button";
         addBtn.className = "col-btn" + (alreadyInCol ? " added" : "");
         addBtn.disabled = alreadyInCol;
-        addBtn.title = alreadyInCol ? "Уже в коллекции" : "Добавить в коллекцию";
         addBtn.textContent = alreadyInCol ? "✓" : "+ В коллекцию";
         if (!alreadyInCol) {
           addBtn.addEventListener("click", function (ev) { ev.stopPropagation(); openPicker(addBtn, item); });
@@ -887,13 +933,12 @@
         rm.className = "rm-btn";
         rm.textContent = "Убрать";
         rm.addEventListener("click", function () { removeFromCol(idx); });
-        mainRow.appendChild(watch);
-        mainRow.appendChild(rm);
+        mainRow.append(watch, rm);
 
         var moves = document.createElement("div");
         moves.className = "reorder-bar";
         var dirs = mode === "cards"
-          ? [["←", idx - 1], ["↑", idx - 4], ["↓", idx + 4], ["→", idx + 1]]
+          ? [["←", idx - 1], ["↑", idx - 6], ["↓", idx + 6], ["→", idx + 1]]
           : [["↑", idx - 1], ["↓", idx + 1]];
         dirs.forEach(function (pair) {
           var mb = document.createElement("button");
@@ -905,8 +950,7 @@
           moves.appendChild(mb);
         });
         act.innerHTML = "";
-        act.appendChild(mainRow);
-        act.appendChild(moves);
+        act.append(mainRow, moves);
       }
 
       var metaText = escapeHtml(item.year) + (item.rating ? " • ★ " + escapeHtml(item.rating) : "");
@@ -946,6 +990,7 @@
   function fetchFeed(page, append) {
     if (isLoading) return;
     isLoading = true;
+    renderSkeletons();
     if (window.TVApp && window.TVApp.setStatus) window.TVApp.setStatus("Загрузка...", "", 0);
     var url = "";
     if (feedMode === "premieres") {
@@ -980,6 +1025,8 @@
         lastRows = base;
         syncBackSearchButton();
         renderRows(lastRows, false, base.length);
+      } else {
+        renderEmptyState("Не удалось загрузить каталог", "Ошибка: " + err.message + ". Попробуйте повторить запрос.");
       }
       if (window.TVApp && window.TVApp.setStatus) {
         window.TVApp.setStatus("API недоступен (" + err.message + "), показан локальный каталог.", "error", 4500);
@@ -992,6 +1039,7 @@
     renderMoviesViewIcons(viewMode);
     restoreSavedCollectionOnBoot();
     syncBackSearchButton();
+    syncFeedButtons();
 
     if (window.TVApp && typeof window.TVApp.onProfileChange === "function") {
       window.TVApp.onProfileChange(function (p) {
@@ -1010,6 +1058,10 @@
     var goBtn = el("go");
     var qInp = el("q");
     var clearQ = el("clear-q");
+    if (qInp) {
+      qInp.value = "";
+      if (clearQ) clearQ.classList.remove("visible");
+    }
     if (goBtn && qInp) {
       goBtn.addEventListener("click", function () {
         var q = (qInp.value || "").trim();
@@ -1025,7 +1077,12 @@
       qInp.addEventListener("input", function () { if (clearQ) clearQ.classList.toggle("visible", Boolean(qInp.value)); });
     }
     if (clearQ && qInp) {
-      clearQ.addEventListener("click", function () { qInp.value = ""; clearQ.classList.remove("visible"); });
+      clearQ.addEventListener("click", function () {
+        qInp.value = "";
+        lastQuery = "";
+        clearQ.classList.remove("visible");
+        qInp.focus();
+      });
     }
 
     var newRelBtn = el("new-releases-btn");

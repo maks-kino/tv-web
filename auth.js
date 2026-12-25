@@ -3,7 +3,8 @@
 
   var cfg = window.TV_CONFIG || {};
   var firebaseCfg = cfg.firebase || null;
-  var authStorage = (cfg.storage && cfg.storage.auth) || {};
+  var storageCfg = cfg.storage || {};
+  var authStorage = storageCfg.auth || {};
 
   var STORAGE_LOCAL_USERS = authStorage.localUsers || "maxtv_local_users_v1";
   var STORAGE_LOCAL_LOGIN = authStorage.localLogin || "maxtv_local_login_v1";
@@ -192,12 +193,7 @@
           }
           throw err;
         })
-      : firebaseAuth.signInWithEmailAndPassword(email, secret).catch(function (err) {
-          if (err && (err.code === "auth/user-not-found" || err.code === "auth/invalid-credential")) {
-            return firebaseAuth.createUserWithEmailAndPassword(email, secret);
-          }
-          throw err;
-        });
+      : firebaseAuth.signInWithEmailAndPassword(email, secret);
 
     return op.then(function (cred) {
       var user = cred && cred.user ? cred.user : firebaseAuth.currentUser;
@@ -242,10 +238,14 @@
     closeModal();
     notifyListeners();
 
+    if (window.TVApp && typeof window.TVApp.onFirebaseAuthStateChanged === "function") {
+      window.TVApp.onFirebaseAuthStateChanged(currentUser || { uid: "local:" + key, displayName: login });
+    }
+
     syncFirebaseAuth(login, pass, isRegister).then(function () {
       setStatus("Вход выполнен: " + login, "ok", 2500);
     }).catch(function () {
-      setStatus("Вход выполнен: " + login, "ok", 2500);
+      setStatus("Вход выполнен локально: " + login, "ok", 2500);
     });
   }
 
@@ -253,6 +253,9 @@
     saveLocalLogin("");
     renderAuthBar();
     notifyListeners();
+    if (window.TVApp && typeof window.TVApp.onFirebaseAuthStateChanged === "function") {
+      window.TVApp.onFirebaseAuthStateChanged(null);
+    }
     if (firebaseReady && firebaseAuth && firebaseAuth.currentUser) {
       firebaseAuth.signOut().catch(function () {});
     }
