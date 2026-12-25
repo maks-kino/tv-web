@@ -1,23 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
-    <linearGradient id="favBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1e293b" />
-      <stop offset="55%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#05080c" />
+    <linearGradient id="neonBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f1f17" />
+      <stop offset="100%" stop-color="#050a07" />
     </linearGradient>
-    <linearGradient id="favRing" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="50%" stop-color="#cbd5e1" />
-      <stop offset="100%" stop-color="#64748b" />
-    </linearGradient>
-    <linearGradient id="favPlay" x1="15%" y1="10%" x2="90%" y2="90%">
-      <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="55%" stop-color="#e2e8f0" />
-      <stop offset="100%" stop-color="#64748b" />
+    <linearGradient id="neonStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#a7f3d0" />
+      <stop offset="55%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#059669" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#favBg)" stroke="url(#favRing)" stroke-width="2.5" />
-  <rect x="9" y="13" width="46" height="38" rx="9" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" />
-  <path d="M24 21.5C24 19.8 25.9 18.8 27.3 19.7L44.8 30.2C46.2 31.1 46.2 33.1 44.8 34L27.3 44.5C25.9 45.4 24 44.4 24 42.7V21.5Z" fill="url(#favPlay)" />
-  <circle cx="48" cy="18" r="3" fill="#ffffff" />
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#neonBg)" stroke="url(#neonStroke)" stroke-width="2.5" />
+  <path d="M16 47V17L32 32L48 17V47" fill="none" stroke="url(#neonStroke)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+  <polygon points="27,26 41,34 27,42" fill="#ecfdf5" />
 </svg>
