@@ -21,6 +21,16 @@
   --fixed-green-end: #047857;
   --fixed-green-text: #34d399;
   --fixed-green-border: rgba(52, 211, 153, 0.88);
+  --semantic-danger-bg: rgba(180, 83, 95, 0.16);
+  --semantic-danger-border: rgba(214, 118, 130, 0.42);
+  --semantic-danger-text: #f3cbd0;
+  --semantic-danger-hover-bg: rgba(196, 92, 106, 0.28);
+  --semantic-danger-hover-border: rgba(232, 142, 153, 0.72);
+  --semantic-success-bg: rgba(56, 138, 114, 0.16);
+  --semantic-success-border: rgba(94, 178, 152, 0.42);
+  --semantic-success-text: #d1fae5;
+  --semantic-success-hover-bg: rgba(64, 156, 128, 0.28);
+  --semantic-success-hover-border: rgba(126, 206, 180, 0.72);
   --success: #059669;
   --danger: #dc2626;
   --radius-control: 11px;
@@ -33,6 +43,22 @@
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --font-body: "Manrope", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-display: "Unbounded", "Manrope", "Segoe UI", sans-serif;
+}
+
+@supports (color: color-mix(in srgb, red 50%, white)) {
+  :root {
+    --semantic-danger-bg: color-mix(in srgb, #c95d6b 18%, var(--bg-surface, #0b1410));
+    --semantic-danger-border: color-mix(in srgb, #d97a86 42%, var(--border-subtle, rgba(255, 255, 255, 0.18)));
+    --semantic-danger-text: color-mix(in srgb, #f3c8ce 78%, var(--text-primary, #f8fafc));
+    --semantic-danger-hover-bg: color-mix(in srgb, #cf6674 28%, var(--bg-hover, #12211a));
+    --semantic-danger-hover-border: color-mix(in srgb, #e5949f 72%, var(--accent-start, #2cc190));
+
+    --semantic-success-bg: color-mix(in srgb, var(--accent-start, #388a72) 16%, var(--bg-surface, #0b1410));
+    --semantic-success-border: color-mix(in srgb, var(--accent-bright, #6ee7b7) 38%, var(--border-subtle, rgba(255, 255, 255, 0.18)));
+    --semantic-success-text: color-mix(in srgb, var(--text-primary, #f8fafc) 82%, #d1fae5);
+    --semantic-success-hover-bg: color-mix(in srgb, var(--accent-start, #388a72) 26%, var(--bg-hover, #12211a));
+    --semantic-success-hover-border: color-mix(in srgb, var(--accent-bright, #6ee7b7) 68%, var(--border-hover, #ffffff));
+  }
 }
 
 *,
@@ -261,14 +287,33 @@ button:hover:not(:disabled),
 }
 
 .auth-btn.primary {
-  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
-  border-color: var(--border-strong);
-  box-shadow: 0 4px 18px var(--accent-glow);
+  background: var(--semantic-success-bg);
+  border-color: var(--semantic-success-border);
+  color: var(--semantic-success-text);
+  box-shadow: none;
+}
+
+.auth-btn.primary:hover,
+.auth-btn.primary:focus-visible {
+  background: var(--semantic-success-hover-bg);
+  border-color: var(--semantic-success-hover-border);
+  color: var(--text-primary);
+  box-shadow: var(--glow-hover);
 }
 
 .auth-btn.danger {
-  background: linear-gradient(135deg, #dc2626, #7f1d1d);
-  border-color: rgba(248, 113, 113, 0.55);
+  background: var(--semantic-danger-bg);
+  border-color: var(--semantic-danger-border);
+  color: var(--semantic-danger-text);
+  box-shadow: none;
+}
+
+.auth-btn.danger:hover,
+.auth-btn.danger:focus-visible {
+  background: var(--semantic-danger-hover-bg);
+  border-color: var(--semantic-danger-hover-border);
+  color: #fff1f3;
+  box-shadow: 0 0 0 2px rgba(214, 118, 130, 0.16);
 }
 
 .auth-modal-backdrop {
@@ -354,9 +399,9 @@ button:hover:not(:disabled),
 .auth-modal-error {
   padding: 8px 12px;
   border-radius: var(--radius-control);
-  background: rgba(127, 29, 29, 0.92);
-  border: 1px solid rgba(248, 113, 113, 0.65);
-  color: #fecaca;
+  background: var(--semantic-danger-hover-bg);
+  border: 1px solid var(--semantic-danger-hover-border);
+  color: var(--semantic-danger-text);
   font-size: 13px;
 }
 
@@ -389,13 +434,15 @@ button:hover:not(:disabled),
 }
 
 .status-banner.ok {
-  border-color: var(--border-strong);
-  background: var(--bg-surface);
+  border-color: var(--semantic-success-border);
+  background: var(--semantic-success-bg);
+  color: var(--semantic-success-text);
 }
 
 .status-banner.error {
-  border-color: rgba(248, 113, 113, 0.7);
-  background: rgba(127, 29, 29, 0.94);
+  border-color: var(--semantic-danger-border);
+  background: var(--semantic-danger-bg);
+  color: var(--semantic-danger-text);
 }
 
 .search-cluster {
@@ -570,9 +617,9 @@ button:hover:not(:disabled),
   margin: 0;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(69, 10, 10, 0.92);
-  border: 1px solid rgba(248, 113, 113, 0.65);
-  color: #fecaca;
+  background: var(--semantic-danger-bg);
+  border: 1px solid var(--semantic-danger-border);
+  color: var(--semantic-danger-text);
   font-size: 12px;
   line-height: 1.4;
   max-height: 92px;
@@ -681,8 +728,16 @@ button:hover:not(:disabled),
 
 #del-col-btn:not(:disabled),
 #del-col-btn.active {
-  background: linear-gradient(135deg, #dc2626, #7f1d1d);
-  border-color: rgba(248, 113, 113, 0.75);
+  background: var(--semantic-danger-bg);
+  border-color: var(--semantic-danger-border);
+  color: var(--semantic-danger-text);
+}
+
+#del-col-btn:not(:disabled):hover,
+#del-col-btn.active:hover {
+  background: var(--semantic-danger-hover-bg);
+  border-color: var(--semantic-danger-hover-border);
+  color: #fff1f3;
 }
 
 #del-col-btn:disabled {
@@ -1186,7 +1241,16 @@ button:hover:not(:disabled),
 }
 
 .rm-btn {
-  background: linear-gradient(135deg, #dc2626, #7f1d1d);
+  background: var(--semantic-danger-bg);
+  border-color: var(--semantic-danger-border);
+  color: var(--semantic-danger-text);
+}
+
+.rm-btn:hover,
+.rm-btn:focus-visible {
+  background: var(--semantic-danger-hover-bg);
+  border-color: var(--semantic-danger-hover-border);
+  color: #fff1f3;
 }
 
 .info-btn {
@@ -1479,11 +1543,16 @@ button:hover:not(:disabled),
 .saved-chip > button:last-child {
   width: 34px;
   border: 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(153, 27, 27, 0.9);
-  color: #fff;
+  border-left: 1px solid var(--semantic-danger-border);
+  background: var(--semantic-danger-bg);
+  color: var(--semantic-danger-text);
   font-size: 16px;
   cursor: pointer;
+}
+
+.saved-chip > button:last-child:hover {
+  background: var(--semantic-danger-hover-bg);
+  color: #fff1f3;
 }
 
 .folder-row {
@@ -1662,13 +1731,20 @@ button:hover:not(:disabled),
 button.primary {
   padding: 10px 16px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-strong);
-  background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
-  color: #fff;
+  border: 1px solid var(--semantic-success-border);
+  background: var(--semantic-success-bg);
+  color: var(--semantic-success-text);
   font-weight: 700;
   font-size: 14px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+button.primary:hover,
+button.primary:focus-visible {
+  background: var(--semantic-success-hover-bg);
+  border-color: var(--semantic-success-hover-border);
+  color: var(--text-primary);
 }
 
 .channel-card > button.primary {
