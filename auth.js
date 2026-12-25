@@ -278,6 +278,7 @@
     if (snapshot.collections !== undefined) payload.collections = snapshot.collections;
     if (snapshot.viewMode !== undefined) payload.viewMode = snapshot.viewMode;
     if (snapshot.lastCollectionId !== undefined) payload.lastCollectionId = snapshot.lastCollectionId;
+    if (snapshot.accentColor !== undefined) payload.accentColor = snapshot.accentColor;
     if (snapshot.lastState !== undefined) payload.lastState = snapshot.lastState;
     if (snapshot.favorites !== undefined) payload.favorites = snapshot.favorites;
     if (snapshot.playlists !== undefined) payload.playlists = snapshot.playlists;
