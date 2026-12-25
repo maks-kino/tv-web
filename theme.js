@@ -8,6 +8,7 @@
   var wheelCanvas = null;
   var wheelCtx = null;
   var wheelDrawn = false;
+  var isSaving = false;
 
   var EYEDROPPER_CURSOR =
     "url(\"data:image/svg+xml;utf8," +
@@ -191,21 +192,56 @@
     if (hexLabel) hexLabel.textContent = normalized.toUpperCase();
 
     if (!opts || !opts.skipPersist) {
-      persistAccentToProfile(normalized);
+      return persistAccentToProfile(normalized);
     }
+    return Promise.resolve(true);
   }
 
   function persistAccentToProfile(hex) {
-    if (!window.TVApp || typeof window.TVApp.getProfile !== "function" || typeof window.TVApp.saveProfile !== "function") {
-      return;
+    var normalized = normalizeHex(hex);
+    var prof = (window.TVApp && typeof window.TVApp.getProfile === "function")
+      ? window.TVApp.getProfile()
+      : { collections: [], viewMode: "list", lastCollectionId: "" };
+
+    if (window.TVApp && typeof window.TVApp.saveProfile === "function") {
+      window.TVApp.saveProfile({
+        collections: prof.collections,
+        viewMode: prof.viewMode,
+        lastCollectionId: prof.lastCollectionId,
+        accentColor: normalized
+      });
     }
-    var prof = window.TVApp.getProfile();
-    if (prof.accentColor === hex) return;
-    window.TVApp.saveProfile({
-      collections: prof.collections,
-      viewMode: prof.viewMode,
-      lastCollectionId: prof.lastCollectionId,
-      accentColor: hex
+
+    if (window.MaxTVAuth && typeof window.MaxTVAuth.saveCloudProfile === "function") {
+      return Promise.resolve(window.MaxTVAuth.saveCloudProfile({ accentColor: normalized }));
+    }
+    return Promise.resolve(true);
+  }
+
+  function syncAccentFromCloud() {
+    if (!window.MaxTVAuth || typeof window.MaxTVAuth.loadCloudProfile !== "function") {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(window.MaxTVAuth.loadCloudProfile()).then(function (cloud) {
+      if (!cloud || !cloud.accentColor) return null;
+      var cloudHex = normalizeHex(cloud.accentColor);
+      var prof = (window.TVApp && typeof window.TVApp.getProfile === "function")
+        ? window.TVApp.getProfile()
+        : null;
+      if (prof && prof.accentColor !== cloudHex && typeof window.TVApp.saveProfile === "function") {
+        window.TVApp.saveProfile({
+          collections: prof.collections,
+          viewMode: prof.viewMode,
+          lastCollectionId: prof.lastCollectionId,
+          accentColor: cloudHex
+        });
+      }
+      currentHex = cloudHex;
+      draftHex = cloudHex;
+      applyAccentColor(cloudHex, { skipPersist: true });
+      return cloudHex;
+    }).catch(function () {
+      return null;
     });
   }
 
@@ -288,11 +324,28 @@
     });
 
     backdrop.querySelector("#ral-apply-btn").addEventListener("click", function () {
-      applyAccentColor(draftHex, { skipPersist: false });
-      closeModal();
-      if (window.TVApp && typeof window.TVApp.setStatus === "function") {
-        window.TVApp.setStatus("Цвет темы сохранён: " + draftHex.toUpperCase(), "ok", 2500);
-      }
+      if (isSaving) return;
+      isSaving = true;
+      var applyBtn = backdrop.querySelector("#ral-apply-btn");
+      if (applyBtn) applyBtn.disabled = true;
+
+      var chosen = normalizeHex(draftHex);
+      applyAccentColor(chosen, { skipPersist: false }).then(function (ok) {
+        isSaving = false;
+        if (applyBtn) applyBtn.disabled = false;
+        closeModal();
+        if (window.TVApp && typeof window.TVApp.setStatus === "function") {
+          if (window.MaxTVAuth && window.MaxTVAuth.isCloudReady && window.MaxTVAuth.isCloudReady()) {
+            if (ok) {
+              window.TVApp.setStatus("Цвет сохранён в облако: " + chosen.toUpperCase(), "ok", 2500);
+            } else {
+              window.TVApp.setStatus("Не удалось отправить цвет в Firestore — проверьте вход/правила", "error", 3500);
+            }
+          } else {
+            window.TVApp.setStatus("Цвет сохранён локально (войдите в аккаунт для облака): " + chosen.toUpperCase(), "ok", 3000);
+          }
+        }
+      });
     });
 
     backdrop.querySelector("#ral-modal-close").addEventListener("click", function () {
@@ -360,6 +413,14 @@
       });
     }
 
+    if (window.TVApp && typeof window.TVApp.onAuthChange === "function") {
+      window.TVApp.onAuthChange(function (user) {
+        if (user) {
+          syncAccentFromCloud();
+        }
+      });
+    }
+
     document.addEventListener("keydown", function (ev) {
       if (ev.key === "Escape") {
         applyAccentColor(currentHex, { skipPersist: true });
@@ -370,6 +431,7 @@
 
   window.TVTheme = {
     applyAccentColor: applyAccentColor,
+    syncFromCloud: syncAccentFromCloud,
     openModal: openModal,
     closeModal: closeModal
   };
