@@ -221,7 +221,6 @@ button:hover:not(:disabled),
   white-space: nowrap;
 }
 
-/* Логин авторизованного пользователя подстраивается под мягкий акцент темы */
 .auth-status .auth-login-ok {
   color: var(--semantic-success-text);
   font-weight: 800;
@@ -719,7 +718,6 @@ button:hover:not(:disabled),
   justify-content: center;
 }
 
-/* Плюсик добавления коллекции подстраивается под мягкий акцент темы */
 #new-col-btn {
   background: var(--semantic-success-bg);
   border-color: var(--semantic-success-border);
@@ -1244,7 +1242,6 @@ button:hover:not(:disabled),
   cursor: not-allowed;
 }
 
-/* Галочка / кнопка добавления в коллекцию подстраивается под мягкий акцент темы */
 .col-btn.added,
 .col-btn:disabled.added {
   background: var(--semantic-success-bg);
@@ -1384,7 +1381,8 @@ button:hover:not(:disabled),
   z-index: 2;
   padding: 2px 6px;
   border-radius: 7px;
-  background: rgba(5, 10, 7, 0.88);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: 10px;
   font-weight: 800;
@@ -1998,6 +1996,33 @@ button.primary:focus-visible {
   .info-modal-body {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .auth-status .auth-login-ok,
+  .mobile-poster-num {
+    color: var(--semantic-success-text);
+  }
+
+  .mobile-item-actions .col-btn.added,
+  .mobile-item-actions .col-btn:disabled.added,
+  #new-col-btn,
+  #create-col-confirm,
+  .auth-btn.primary {
+    background: var(--semantic-success-bg);
+    border-color: var(--semantic-success-border);
+    color: var(--semantic-success-text);
+    box-shadow: none;
+  }
+
+  .mobile-item-actions .rm-btn,
+  #del-col-btn:not(:disabled),
+  #del-col-btn.active,
+  .auth-btn.danger,
+  .saved-chip > button:last-child {
+    background: var(--semantic-danger-bg);
+    border-color: var(--semantic-danger-border);
+    color: var(--semantic-danger-text);
+    box-shadow: none;
+  }
 }
 
 @media (max-width: 680px) {
@@ -2023,5 +2048,24 @@ button.primary:focus-visible {
     bottom: 10px;
     width: calc(100vw - 20px);
     max-height: 34vh;
+  }
+
+  .mobile-item-actions .col-btn.added:hover,
+  .mobile-item-actions .col-btn.added:focus-visible,
+  #new-col-btn:hover,
+  #create-col-confirm:hover {
+    background: var(--semantic-success-hover-bg);
+    border-color: var(--semantic-success-hover-border);
+    color: var(--text-primary);
+  }
+
+  .mobile-item-actions .rm-btn:hover,
+  .mobile-item-actions .rm-btn:focus-visible,
+  #del-col-btn:not(:disabled):hover,
+  .auth-btn.danger:hover,
+  .saved-chip > button:last-child:hover {
+    background: var(--semantic-danger-hover-bg);
+    border-color: var(--semantic-danger-hover-border);
+    color: #fff1f3;
   }
 }
