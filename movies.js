@@ -56,6 +56,9 @@
     var s = String(u || "").trim();
     return /^https?:\/\//i.test(s) ? s : "#";
   }
+  function stripHtml(v) {
+    return String(v || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  }
   function isMobile() {
     return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 680;
   }
@@ -305,39 +308,16 @@
     return proxyBase + encodeURIComponent(url);
   }
 
-  function apiGet(url, ok, fail, attempt, useProxy) {
-    var tryNum = attempt || 0;
-    var maxTries = Math.max(1, Math.min(apiKeys.length || 1, 2));
-    var key = apiKeys.length ? (apiKeys[keyIdx % apiKeys.length] || "") : "";
-    var targetUrl = useProxy ? buildProxiedUrl(url) : url;
-    if (!targetUrl) {
-      fail(new Error("no_proxy"));
-      return;
-    }
-
+  function httpJsonGet(targetUrl, headers, timeoutMs, ok, fail) {
     var xhr = new XMLHttpRequest();
     xhr.open("GET", targetUrl, true);
-    if (key) xhr.setRequestHeader("X-API-KEY", key);
-    xhr.timeout = 8000;
-    var finished = false;
-
-    function retryOrFail(err) {
-      if (finished) return;
-      finished = true;
-      var msg = err && err.message ? err.message : "network";
-      var isRetryable = msg === "timeout" || msg === "network" || /HTTP (401|402|408|429|500|502|503|504)/.test(msg);
-      if (isRetryable && tryNum + 1 < maxTries) {
-        if (apiKeys.length > 1) keyIdx = (keyIdx + 1) % apiKeys.length;
-        window.setTimeout(function () { apiGet(url, ok, fail, tryNum + 1, useProxy); }, 250);
-        return;
-      }
-      if (!useProxy && buildProxiedUrl(url)) {
-        apiGet(url, ok, fail, 0, true);
-        return;
-      }
-      fail(new Error(msg));
+    if (headers) {
+      Object.keys(headers).forEach(function (k) {
+        if (headers[k]) xhr.setRequestHeader(k, headers[k]);
+      });
     }
-
+    xhr.timeout = timeoutMs || 8000;
+    var finished = false;
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4 || finished) return;
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -345,11 +325,97 @@
         try { ok(JSON.parse(xhr.responseText)); } catch (e) { fail(new Error("parse")); }
         return;
       }
-      retryOrFail(new Error("HTTP " + xhr.status));
+      finished = true;
+      fail(new Error("HTTP " + xhr.status));
     };
-    xhr.ontimeout = function () { retryOrFail(new Error("timeout")); };
-    xhr.onerror = function () { retryOrFail(new Error("network")); };
+    xhr.ontimeout = function () {
+      if (finished) return;
+      finished = true;
+      fail(new Error("timeout"));
+    };
+    xhr.onerror = function () {
+      if (finished) return;
+      finished = true;
+      fail(new Error("network"));
+    };
     xhr.send();
+  }
+
+  function apiGet(url, ok, fail, attempt, useProxy) {
+    var tryNum = attempt || 0;
+    var maxTries = Math.max(1, Math.min(apiKeys.length || 1, apiKeys.length || 1));
+    var key = apiKeys.length ? (apiKeys[keyIdx % apiKeys.length] || "") : "";
+    var targetUrl = useProxy ? buildProxiedUrl(url) : url;
+    if (!targetUrl) {
+      fail(new Error("no_proxy"));
+      return;
+    }
+
+    var headers = { Accept: "application/json" };
+    if (key) headers["X-API-KEY"] = key;
+
+    httpJsonGet(targetUrl, headers, 5000, ok, function (err) {
+      var msg = err && err.message ? err.message : "network";
+      var isRetryable = msg === "timeout" || msg === "network" || /HTTP (401|402|408|429|500|502|503|504)/.test(msg);
+      if (isRetryable && tryNum + 1 < maxTries) {
+        if (apiKeys.length > 1) keyIdx = (keyIdx + 1) % apiKeys.length;
+        window.setTimeout(function () { apiGet(url, ok, fail, tryNum + 1, useProxy); }, 200);
+        return;
+      }
+      if (!useProxy && buildProxiedUrl(url)) {
+        apiGet(url, ok, fail, 0, true);
+        return;
+      }
+      fail(new Error(msg));
+    });
+  }
+
+  function mapTvMazeShow(entry) {
+    var show = (entry && entry.show) ? entry.show : (entry || {});
+    if (!show || !show.name) return null;
+    var id = String(show.id || "").trim();
+    var premiered = String(show.premiered || "");
+    var year = premiered.length >= 4 ? premiered.slice(0, 4) : "—";
+    var ratingVal = show.rating && show.rating.average != null ? String(show.rating.average) : "";
+    var poster = show.image ? sanitizeUrl(show.image.medium || show.image.original || "") : "";
+    if (poster === "#") poster = "";
+    var genres = Array.isArray(show.genres) ? show.genres.join(", ") : "";
+    var country = (show.network && show.network.country && show.network.country.name) ||
+      (show.webChannel && show.webChannel.country && show.webChannel.country.name) || "";
+    var runtime = show.runtime || show.averageRuntime;
+    return {
+      filmId: id ? ("tvmaze_" + id) : "",
+      title: String(show.name).trim(),
+      subtitle: show.language ? ("TVMaze • " + show.language) : "TVMaze",
+      year: year,
+      category: "Сериал",
+      rating: ratingVal,
+      duration: runtime ? (runtime + " мин") : "",
+      genres: genres,
+      countries: country,
+      description: stripHtml(show.summary || ""),
+      slogan: "",
+      poster: poster,
+      isSeries: true,
+      url: sanitizeUrl(show.officialSite || show.url || ("https://www.tvmaze.com/shows/" + encodeURIComponent(id)))
+    };
+  }
+
+  function fetchTvMazeFallback(mode, query, page, done) {
+    var upstream = mode === "search" && query
+      ? ("https://api.tvmaze.com/search/shows?q=" + encodeURIComponent(query))
+      : ("https://api.tvmaze.com/shows?page=" + Math.max(0, (page || 1) - 1));
+    var proxied = buildProxiedUrl(upstream);
+    var target = proxied || upstream;
+
+    httpJsonGet(target, null, 7000, function (payload) {
+      var list = Array.isArray(payload) ? payload : [];
+      var mapped = list.map(mapTvMazeShow).filter(Boolean);
+      if (mode !== "search") mapped = mapped.slice(0, 40);
+      done(null, mapped);
+    }, function (err) {
+      done(err || new Error("tvmaze_fail"), []);
+    });
   }
 
   function loadCatalogFallback() {
@@ -394,7 +460,7 @@
 
   function mapRecord(f) {
     f = f || {};
-    var title = hasText(f.nameRu) ? f.nameRu.trim() : (hasText(f.nameEn) ? f.nameEn.trim() : (f.title || ""));
+    var title = hasText(f.nameRu) ? f.nameRu.trim() : (hasText(f.nameEn) ? f.nameEn.trim() : (hasText(f.nameOriginal) ? f.nameOriginal.trim() : (f.title || "")));
     if (!title) return null;
     var id = String(f.filmId || f.kinopoiskId || "").trim();
     var poster = sanitizeUrl(f.posterUrlPreview || f.posterUrl || f.poster || "");
@@ -737,7 +803,7 @@
     setCollectionScrollLock(true);
 
     var id = String(item.filmId || "").trim();
-    if (!id || !endpoints.filmDetail) return;
+    if (!id || id.indexOf("tvmaze_") === 0 || !endpoints.filmDetail) return;
 
     var now = Date.now();
     var dCache = loadCache(DETAILS_CACHE_KEY);
@@ -1076,7 +1142,6 @@
       syncBackSearchButton();
       renderRows(lastRows, false, lastTotal);
     }, function (err) {
-      isLoading = false;
       var sCache = loadCache(SEARCH_CACHE_KEY);
       var cached = sCache[cacheKey] && (Date.now() - sCache[cacheKey].ts < SEARCH_TTL) ? sCache[cacheKey] : null;
 
@@ -1086,6 +1151,7 @@
       sortDir = "";
 
       if (cached && Array.isArray(cached.rows) && cached.rows.length) {
+        isLoading = false;
         lastRows = cached.rows;
         lastTotal = cached.total || cached.rows.length;
         totalPages = cached.totalPages || 1;
@@ -1097,19 +1163,37 @@
         return;
       }
 
-      var fbRows = filterFallbackRows(feedMode === "search" ? lastQuery : "");
-      if (fbRows.length) {
-        lastRows = fbRows;
-        lastTotal = fbRows.length;
-        totalPages = 1;
-        syncBackSearchButton();
-        renderRows(lastRows, false, lastTotal);
-      } else {
-        renderEmptyState("Не удалось загрузить каталог", "Ошибка: " + err.message + ". Попробуйте повторить запрос.");
-      }
-      if (window.TVApp && window.TVApp.setStatus) {
-        window.TVApp.setStatus("API недоступен (" + err.message + "), показан локальный каталог.", "error", 4500);
-      }
+      fetchTvMazeFallback(feedMode, lastQuery, page, function (tvErr, tvRows) {
+        isLoading = false;
+        if (!tvErr && Array.isArray(tvRows) && tvRows.length) {
+          lastRows = tvRows;
+          lastTotal = tvRows.length;
+          totalPages = 1;
+          var nextCache = loadCache(SEARCH_CACHE_KEY);
+          nextCache[cacheKey] = { ts: Date.now(), rows: tvRows, total: lastTotal, totalPages: 1 };
+          saveCache(SEARCH_CACHE_KEY, nextCache);
+          syncBackSearchButton();
+          renderRows(lastRows, false, lastTotal);
+          if (window.TVApp && window.TVApp.setStatus) {
+            window.TVApp.setStatus("Kinopoisk недоступен, показаны результаты TVMaze.", "ok", 4500);
+          }
+          return;
+        }
+
+        var fbRows = filterFallbackRows(feedMode === "search" ? lastQuery : "");
+        if (fbRows.length) {
+          lastRows = fbRows;
+          lastTotal = fbRows.length;
+          totalPages = 1;
+          syncBackSearchButton();
+          renderRows(lastRows, false, lastTotal);
+        } else {
+          renderEmptyState("Не удалось загрузить каталог", "Ошибка: " + err.message + ". Попробуйте повторить запрос.");
+        }
+        if (window.TVApp && window.TVApp.setStatus) {
+          window.TVApp.setStatus("API недоступен (" + err.message + "), показан локальный каталог.", "error", 4500);
+        }
+      });
     }, 0, false);
   }
 
