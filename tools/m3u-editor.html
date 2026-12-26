@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Редактор плейлиста M3U — MaksTv-Web</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <style>
+    :root {
+      --bg: #0c0f16;
+      --panel: #141925;
+      --card: #1b2232;
+      --border: rgba(255,255,255,0.1);
+      --text: #f3f5f8;
+      --muted: #9aa4b5;
+      --accent: #e50914;
+      --ok: #22c55e;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    button, .btn {
+      background: #252e42;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 13px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    button:hover, .btn:hover { background: #2f3a54; }
+    button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+    button.danger { background: #5c1d24; border-color: #9e2a36; }
+    button.small { padding: 5px 8px; font-size: 12px; border-radius: 7px; }
+    input, select {
+      background: #0b0e14;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 12px;
+      font-size: 14px;
+      min-width: 0;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .folders, .channels {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .folders-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .folder-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      margin-bottom: 6px;
+      background: var(--card);
+    }
+    .folder-item.active { outline: 2px solid var(--accent); }
+    .folder-main {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
+    }
+    .folder-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .folder-actions {
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 44px 1.1fr 0.85fr 1.4fr 92px auto;
+      gap: 8px;
+      align-items: center;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+    }
+    .play-btn {
+      width: 40px;
+      height: 38px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      color: #fff;
+      background: #2b364f;
+    }
+    .play-btn:hover { background: var(--accent); border-color: var(--accent); }
+    .add-box {
+      display: grid;
+      grid-template-columns: 1fr 1fr 2fr auto;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .st { font-size: 12px; text-align: center; padding: 6px 8px; border-radius: 8px; background: #101520; }
+    .st.ok { color: var(--ok); }
+    .st.bad { color: var(--bad); }
+    .muted { color: var(--muted); font-size: 13px; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 1000;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: min(920px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .modal-title { font-size: 18px; font-weight: 700; }
+    .modal-url {
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+    video {
+      width: 100%;
+      max-height: 60vh;
+      background: #000;
+      border-radius: 12px;
+      display: block;
+    }
+    .modal-foot {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .modal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+    @media (max-width: 920px) {
+      .layout, .row, .add-box { grid-template-columns: 1fr; }
+      .play-btn { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <strong>Редактор M3U / M3U8</strong>
+    <label class="btn">
+      Открыть файл
+      <input id="fileInput" type="file" accept=".m3u,.m3u8,text/plain" hidden>
+    </label>
+    <button id="btnCheckVisible" type="button">Проверить папку</button>
+    <button id="btnDropDead" type="button">Убрать ошибки</button>
+    <button id="btnDownload" class="primary" type="button">Скачать очищенный .m3u8</button>
+    <span id="stats" class="muted">Файл не загружен</span>
+  </div>
+
+  <div class="layout">
+    <aside class="folders">
+      <div class="folders-head">
+        <span class="muted">Папки (group-title)</span>
+        <button id="btnNewFolder" class="small" type="button">+ Папка</button>
+      </div>
+      <div id="folderList"></div>
+    </aside>
+
+    <main class="channels">
+      <div class="add-box">
+        <input id="newName" type="text" placeholder="Название канала">
+        <input id="newGroup" type="text" list="folderDatalist" placeholder="Папка (например, Федеральные)">
+        <datalist id="folderDatalist"></datalist>
+        <input id="newUrl" type="text" placeholder="Ссылка на поток (.m3u8)">
+        <button id="btnAdd" type="button">Добавить</button>
+      </div>
+      <div id="channelList"></div>
+    </main>
+  </div>
+
+  <div id="previewModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <div id="previewTitle" class="modal-title">Предпросмотр канала</div>
+          <div id="previewMeta" class="muted"></div>
+          <div id="previewUrl" class="modal-url"></div>
+        </div>
+        <button id="btnClosePreview" type="button">Закрыть</button>
+      </div>
+      <video id="previewVideo" controls autoplay playsinline></video>
+      <div class="modal-foot">
+        <span id="previewStatus" class="muted">Загрузка потока...</span>
+        <div class="modal-actions">
+          <select id="qualitySelect" title="Выбор качества" disabled>
+            <option value="-1">Качество: авто (1 вариант)</option>
+          </select>
+          <button id="btnDeletePreview" class="danger" type="button">Удалить этот канал</button>
+          <button id="btnClosePreviewBottom" type="button">Оставить и закрыть</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      let items = [];
+      let customFolders = [];
+      let activeFolder = "__ALL__";
+      let previewIndex = null;
+      let hlsInstance = null;
+
+      const modal = document.getElementById("previewModal");
+      const video = document.getElementById("previewVideo");
+      const previewTitle = document.getElementById("previewTitle");
+      const previewMeta = document.getElementById("previewMeta");
+      const previewUrl = document.getElementById("previewUrl");
+      const previewStatus = document.getElementById("previewStatus");
+      const qualitySelect = document.getElementById("qualitySelect");
+
+      function resetQualitySelect(text, disabled) {
+        qualitySelect.innerHTML = `<option value="-1">${text}</option>`;
+        qualitySelect.value = "-1";
+        qualitySelect.disabled = !!disabled;
+      }
+
+      function populateQualitySelect(levels) {
+        if (!Array.isArray(levels) || levels.length <= 1) {
+          resetQualitySelect("Качество: фиксированное (1 уровень)", true);
+          return;
+        }
+        qualitySelect.innerHTML = `<option value="-1">Авто (ABR, уровней: ${levels.length})</option>`;
+        levels.forEach((lvl, i) => {
+          const res = (lvl.width && lvl.height) ? `${lvl.width}x${lvl.height}` : `Уровень ${i + 1}`;
+          const kbps = lvl.bitrate ? ` · ${Math.round(lvl.bitrate / 1000)} kbps` : "";
+          const opt = document.createElement("option");
+          opt.value = String(i);
+          opt.textContent = `${res}${kbps}`;
+          qualitySelect.appendChild(opt);
+        });
+        qualitySelect.value = "-1";
+        qualitySelect.disabled = false;
+      }
+
+      function parseM3U(text) {
+        const lines = text.split(/\r?\n/);
+        const out = [];
+        let cur = null;
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) continue;
+          if (line.startsWith("#EXTINF:")) {
+            const m = line.match(/group-title="([^"]+)"/i);
+            const idx = line.lastIndexOf(",");
+            const name = idx >= 0 ? line.slice(idx + 1).trim() : "Канал";
+            cur = { name, group: m ? m[1] : "Без папки", url: "", status: "—" };
+          } else if (!line.startsWith("#") && cur) {
+            cur.url = line;
+            out.push(cur);
+            cur = null;
+          }
+        }
+        return out;
+      }
+
+      function toM3U(list) {
+        const lines = ["#EXTM3U"];
+        for (const it of list) {
+          lines.push(`#EXTINF:-1 group-title="${(it.group || "Без папки").replace(/"/g, "")}",${it.name}`);
+          lines.push(it.url);
+        }
+        return lines.join("\n") + "\n";
+      }
+
+      function getVisible() {
+        return items
+          .map((it, idx) => ({ it, idx }))
+          .filter(({ it }) => activeFolder === "__ALL__" || (it.group || "Без папки") === activeFolder);
+      }
+
+      async function probeUrl(url) {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 4000);
+        try {
+          await fetch(url, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
+          clearTimeout(t);
+          return "OK";
+        } catch (_) {
+          clearTimeout(t);
+          return "ERR";
+        }
+      }
+
+      function destroyPlayer() {
+        if (hlsInstance) {
+          hlsInstance.destroy();
+          hlsInstance = null;
+        }
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        resetQualitySelect("Качество: авто", true);
+      }
+
+      function openPreview(index) {
+        const it = items[index];
+        if (!it) return;
+        previewIndex = index;
+        previewTitle.textContent = it.name || "Канал";
+        previewMeta.textContent = `Папка: ${it.group || "Без папки"}`;
+        previewUrl.textContent = it.url || "";
+        previewStatus.textContent = "Пробуем запустить поток...";
+        resetQualitySelect("Определение качества...", true);
+        modal.classList.add("open");
+
+        destroyPlayer();
+
+        const url = (it.url || "").trim();
+        if (!url) {
+          previewStatus.textContent = "Ссылка пустая.";
+          return;
+        }
+
+        const isHls = /\.m3u8($|\?)/i.test(url);
+        if (isHls && window.Hls && window.Hls.isSupported()) {
+          hlsInstance = new window.Hls({ enableWorker: true, lowLatencyMode: false });
+          hlsInstance.loadSource(url);
+          hlsInstance.attachMedia(video);
+          hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, (_, data) => {
+            populateQualitySelect((data && data.levels) || hlsInstance.levels || []);
+            previewStatus.textContent = "HLS-поток загружен (OK)";
+            items[index].status = "OK";
+            render();
+            video.play().catch(() => {});
+          });
+          hlsInstance.on(window.Hls.Events.LEVEL_SWITCHED, (_, data) => {
+            const lvl = hlsInstance && hlsInstance.levels && hlsInstance.levels[data.level];
+            if (lvl && lvl.width && lvl.height && qualitySelect.value === "-1") {
+              previewStatus.textContent = `Авто-качество: ${lvl.width}x${lvl.height}`;
+            }
+          });
+          hlsInstance.on(window.Hls.Events.ERROR, (_, data) => {
+            if (data && data.fatal) {
+              previewStatus.textContent = `Ошибка HLS (${data.type || "fatal"}) — возможно, поток недоступен или режет CORS.`;
+              items[index].status = "ERR";
+              render();
+            }
+          });
+        } else {
+          resetQualitySelect("Качество: задаётся сервером", true);
+          video.src = url;
+          video.play().then(() => {
+            previewStatus.textContent = "Поток запущен (OK)";
+            items[index].status = "OK";
+            render();
+          }).catch(() => {
+            previewStatus.textContent = "Не удалось автозапустить поток (проверь ошибку в плеере или CORS/формат).";
+          });
+        }
+      }
+
+      function closePreview() {
+        destroyPlayer();
+        previewIndex = null;
+        modal.classList.remove("open");
+      }
+
+      qualitySelect.addEventListener("change", () => {
+        if (!hlsInstance) return;
+        const level = Number(qualitySelect.value);
+        hlsInstance.currentLevel = level;
+        previewStatus.textContent = level === -1
+          ? "Включён автовыбор качества (ABR)"
+          : `Выбран уровень качества #${level + 1}`;
+      });
+
+      video.addEventListener("error", () => {
+        if (previewIndex !== null && items[previewIndex]) {
+          items[previewIndex].status = "ERR";
+          render();
+        }
+        previewStatus.textContent = "Ошибка воспроизведения (поток не отвечает, неверный формат или блок CORS).";
+      });
+
+      function createFolder() {
+        const name = prompt("Название новой папки (group-title):");
+        if (name === null) return;
+        const clean = name.trim().replace(/"/g, "");
+        if (!clean) return;
+        if (!customFolders.includes(clean)) {
+          customFolders.push(clean);
+        }
+        document.getElementById("newGroup").value = clean;
+        activeFolder = clean;
+        render();
+      }
+
+      function renameFolder(oldName) {
+        const next = prompt("Новое название папки:", oldName);
+        if (next === null) return;
+        const clean = next.trim().replace(/"/g, "");
+        if (!clean || clean === oldName) return;
+
+        for (const it of items) {
+          if ((it.group || "Без папки") === oldName) {
+            it.group = clean;
+          }
+        }
+        customFolders = customFolders
+          .map((g) => (g === oldName ? clean : g))
+          .filter((g, i, arr) => arr.indexOf(g) === i);
+
+        if (activeFolder === oldName) {
+          activeFolder = clean;
+        }
+        if (document.getElementById("newGroup").value.trim() === oldName) {
+          document.getElementById("newGroup").value = clean;
+        }
+        render();
+      }
+
+      function deleteFolder(folderName) {
+        const count = items.filter((it) => (it.group || "Без папки") === folderName).length;
+        const mode = count > 0
+          ? prompt(
+              `Папка "${folderName}" содержит каналов: ${count}.\n` +
+              `Введите:\n` +
+              `1 — удалить папку и ВСЕ каналы внутри\n` +
+              `2 — удалить папку, а каналы перенести в "Без папки"\n` +
+              `(или Отмена)`,
+              "2"
+            )
+          : (confirm(`Удалить пустую папку "${folderName}"?`) ? "2" : null);
+
+        if (mode === null) return;
+        const choice = mode.trim();
+        if (choice !== "1" && choice !== "2") return;
+
+        closePreview();
+        if (choice === "1") {
+          items = items.filter((it) => (it.group || "Без папки") !== folderName);
+        } else {
+          for (const it of items) {
+            if ((it.group || "Без папки") === folderName) {
+              it.group = "Без папки";
+            }
+          }
+        }
+        customFolders = customFolders.filter((g) => g !== folderName);
+        if (activeFolder === folderName) {
+          activeFolder = "__ALL__";
+        }
+        render();
+      }
+
+      function render() {
+        const counts = new Map();
+        for (const g of customFolders) {
+          counts.set(g, 0);
+        }
+        for (const it of items) {
+          const g = (it.group || "Без папки").trim() || "Без папки";
+          counts.set(g, (counts.get(g) || 0) + 1);
+        }
+        const folders = Array.from(counts.entries()).sort((a, b) => {
+          if (b[1] !== a[1]) return b[1] - a[1];
+          return a[0].localeCompare(b[0], "ru");
+        });
+
+        const datalist = document.getElementById("folderDatalist");
+        datalist.innerHTML = "";
+        for (const [grp] of folders) {
+          const opt = document.createElement("option");
+          opt.value = grp;
+          datalist.appendChild(opt);
+        }
+
+        const folderEl = document.getElementById("folderList");
+        folderEl.innerHTML = "";
+
+        const allDiv = document.createElement("div");
+        allDiv.className = "folder-item" + (activeFolder === "__ALL__" ? " active" : "");
+        allDiv.innerHTML = `<div class="folder-main"><span class="folder-name">Все каналы</span><strong>${items.length}</strong></div>`;
+        allDiv.onclick = () => { activeFolder = "__ALL__"; render(); };
+        folderEl.appendChild(allDiv);
+
+        for (const [grp, cnt] of folders) {
+          const div = document.createElement("div");
+          div.className = "folder-item" + (activeFolder === grp ? " active" : "");
+
+          const main = document.createElement("div");
+          main.className = "folder-main";
+          main.innerHTML = `<span class="folder-name" title="${grp}">${grp}</span><strong>${cnt}</strong>`;
+          main.onclick = () => { activeFolder = grp; render(); };
+
+          const actions = document.createElement("div");
+          actions.className = "folder-actions";
+
+          const renameBtn = document.createElement("button");
+          renameBtn.type = "button";
+          renameBtn.className = "small";
+          renameBtn.title = "Переименовать папку";
+          renameBtn.textContent = "✎";
+          renameBtn.onclick = (e) => {
+            e.stopPropagation();
+            renameFolder(grp);
+          };
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "small danger";
+          delBtn.title = "Удалить папку";
+          delBtn.textContent = "🗑";
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
+            deleteFolder(grp);
+          };
+
+          actions.append(renameBtn, delBtn);
+          div.append(main, actions);
+          folderEl.appendChild(div);
+        }
+
+        const okCount = items.filter((x) => x.status === "OK").length;
+        const errCount = items.filter((x) => x.status === "ERR").length;
+        document.getElementById("stats").textContent =
+          `Каналов: ${items.length} · Папок: ${folders.length} · OK: ${okCount} · ERR: ${errCount}`;
+
+        const listEl = document.getElementById("channelList");
+        listEl.innerHTML = "";
+        for (const { it, idx } of getVisible()) {
+          const row = document.createElement("div");
+          row.className = "row";
+
+          const playBtn = document.createElement("button");
+          playBtn.type = "button";
+          playBtn.className = "play-btn";
+          playBtn.title = "Открыть предпросмотр";
+          playBtn.textContent = "▶";
+          playBtn.onclick = () => openPreview(idx);
+
+          const nameInp = document.createElement("input");
+          nameInp.value = it.name;
+          nameInp.onchange = () => { items[idx].name = nameInp.value.trim(); };
+
+          const grpInp = document.createElement("input");
+          grpInp.value = it.group;
+          grpInp.onchange = () => { items[idx].group = grpInp.value.trim() || "Без папки"; render(); };
+
+          const urlInp = document.createElement("input");
+          urlInp.value = it.url;
+          urlInp.onchange = () => { items[idx].url = urlInp.value.trim(); };
+
+          const st = document.createElement("div");
+          st.className = "st " + (it.status === "OK" ? "ok" : it.status === "ERR" ? "bad" : "");
+          st.textContent = it.status || "—";
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.textContent = "Удалить";
+          delBtn.onclick = () => {
+            if (previewIndex === idx) closePreview();
+            items.splice(idx, 1);
+            render();
+          };
+
+          row.append(playBtn, nameInp, grpInp, urlInp, st, delBtn);
+          listEl.appendChild(row);
+        }
+      }
+
+      document.getElementById("btnNewFolder").addEventListener("click", createFolder);
+      document.getElementById("btnClosePreview").addEventListener("click", closePreview);
+      document.getElementById("btnClosePreviewBottom").addEventListener("click", closePreview);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closePreview();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && modal.classList.contains("open")) closePreview();
+      });
+
+      document.getElementById("btnDeletePreview").addEventListener("click", () => {
+        if (previewIndex === null || !items[previewIndex]) return;
+        const idx = previewIndex;
+        closePreview();
+        items.splice(idx, 1);
+        render();
+      });
+
+      document.getElementById("btnCheckVisible").addEventListener("click", async () => {
+        const targets = getVisible();
+        const batchSize = 12;
+        for (let i = 0; i < targets.length; i += batchSize) {
+          const slice = targets.slice(i, i + batchSize);
+          for (const { idx } of slice) items[idx].status = "...";
+          render();
+          await Promise.all(slice.map(async ({ it, idx }) => {
+            items[idx].status = await probeUrl(it.url);
+          }));
+          render();
+        }
+      });
+
+      document.getElementById("btnDropDead").addEventListener("click", () => {
+        closePreview();
+        items = items.filter((it) => it.status !== "ERR");
+        render();
+      });
+
+      document.getElementById("fileInput").addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        closePreview();
+        items = parseM3U(await f.text());
+        customFolders = [];
+        activeFolder = "__ALL__";
+        render();
+        e.target.value = "";
+      });
+
+      document.getElementById("btnAdd").addEventListener("click", () => {
+        const name = document.getElementById("newName").value.trim();
+        const group = document.getElementById("newGroup").value.trim() || "Без папки";
+        const url = document.getElementById("newUrl").value.trim();
+        if (!name || !url) return;
+        items.push({ name, group, url, status: "—" });
+        document.getElementById("newName").value = "";
+        document.getElementById("newUrl").value = "";
+        render();
+      });
+
+      document.getElementById("btnDownload").addEventListener("click", () => {
+        const blob = new Blob([toM3U(items)], { type: "audio/x-mpegurl;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "playlist-cleaned.m3u8";
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

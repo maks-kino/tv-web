@@ -1,0 +1,20 @@
+{
+  "fallbackMovies": [
+    {
+      "filmId": "326",
+      "title": "Побег из Шоушенка",
+      "subtitle": "The Shawshank Redemption",
+      "year": "1994",
+      "category": "Фильм",
+      "duration": "2 ч 22 мин",
+      "rating": "9.1",
+      "genres": "драма",
+      "countries": "США",
+      "slogan": "Страх — это кандалы. Надежда — это свобода",
+      "description": "Бухгалтер Энди Дюфрейн обвинён в убийстве собственной жены и её любовника.",
+      "poster": "https://kinopoiskapiunofficial.tech/images/posters/kp_small/326.jpg",
+      "isSeries": false,
+      "url": "https://www.kinopoisk.cx/film/326/"
+    }
+  ]
+}
