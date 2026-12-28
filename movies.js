@@ -65,21 +65,17 @@
       if (/^\d+$/.test(rawId)) return rawId;
       itemOrUrl = itemOrUrl.url || "";
     }
-    var m = String(itemOrUrl || "").match(/(?:iframe\.cloud\/see\/|kinopoisk\.(?:ru|cx|ws|gg)\/(?:film|series)\/)(\d+)/i);
+    var m = String(itemOrUrl || "").match(/kinopoisk\.(?:ru|cx|ws)\/(?:film|series)\/(\d+)/i);
     return m ? m[1] : "";
-  }
-  function buildIframeCloudUrl(id) {
-    var cleanId = String(id || "").replace(/\D+/g, "");
-    return cleanId ? ("https://iframe.cloud/see/" + encodeURIComponent(cleanId)) : "";
   }
   function normalizeKpMirrorUrl(url, tld) {
     var s = sanitizeUrl(url);
     if (s === "#") return "#";
     var zone = tld || "ws";
-    return s.replace(/(kinopoisk)\.(ru|cx|ws|gg)(?=(?:[/?#]|$))/gi, "$1." + zone);
+    return s.replace(/(kinopoisk)\.(ru|cx|ws)(?=(?:[/?#]|$))/gi, "$1." + zone);
   }
   function isKinopoiskMirrorUrl(url) {
-    return /^https?:\/\/(?:www\.)?kinopoisk\.(?:ru|cx|ws|gg)(?:[/?#]|$)/i.test(String(url || "").trim());
+    return /^https?:\/\/(?:www\.)?kinopoisk\.(?:ru|cx|ws)(?:[/?#]|$)/i.test(String(url || "").trim());
   }
   function buildWatchCandidates(item) {
     var rawUrl = sanitizeUrl(item && item.url);
@@ -88,11 +84,13 @@
     var list = [];
 
     if (kpId) {
-      list.push(buildIframeCloudUrl(kpId));
-      var baseWs = isSer ? "https://www.kinopoisk.ws/series/" : "https://www.kinopoisk.ws/film/";
-      var baseCx = isSer ? "https://www.kinopoisk.cx/series/" : "https://www.kinopoisk.cx/film/";
-      list.push(baseWs + encodeURIComponent(kpId) + "/");
-      list.push(baseCx + encodeURIComponent(kpId) + "/");
+      KP_MIRRORS.forEach(function (tld) {
+        var base = isSer
+          ? (watchUrls["series" + tld.charAt(0).toUpperCase() + tld.slice(1)] || ("https://www.kinopoisk." + tld + "/series/"))
+          : (watchUrls["film" + tld.charAt(0).toUpperCase() + tld.slice(1)] || ("https://www.kinopoisk." + tld + "/film/"));
+        var candidate = base + encodeURIComponent(kpId) + "/";
+        if (list.indexOf(candidate) === -1) list.push(candidate);
+      });
       return list;
     }
 
@@ -161,7 +159,7 @@
       return;
     }
     var kpId = extractNumericKpId(item);
-    var cacheKey = kpId ? ("kp_" + kpId) : normalizeKpMirrorUrl(item && item.url, "ru");
+    var cacheKey = kpId ? ("kp_" + kpId) : normalizeKpMirrorUrl(item && item.url, "ws");
     var mCache = loadCache(MIRROR_CACHE_KEY);
     var cached = mCache[cacheKey];
     if (cached && (Date.now() - cached.ts < MIRROR_TTL) && cached.url) {
@@ -622,11 +620,11 @@
     var rating = String(f.ratingKinopoisk || f.rating || "").trim();
     var year = String(f.year || "").trim() || "—";
     var duration = hasText(f.duration) ? String(f.duration).trim() : (f.filmLength ? (f.filmLength + " мин") : "");
-    var base = isSer ? (watchUrls.seriesCx || "https://www.kinopoisk.cx/series/") : (watchUrls.filmCx || "https://www.kinopoisk.cx/film/");
+    var baseWs = isSer ? (watchUrls.seriesWs || "https://www.kinopoisk.ws/series/") : (watchUrls.filmWs || "https://www.kinopoisk.ws/film/");
     var rawUrl = hasText(f.url)
       ? sanitizeUrl(f.url)
       : (/^\d+$/.test(id)
-        ? buildIframeCloudUrl(id)
+        ? (baseWs + encodeURIComponent(id) + "/")
         : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title)));
     return {
       filmId: id,
