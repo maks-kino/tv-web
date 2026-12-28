@@ -16,7 +16,7 @@
   var SEASONS_TTL = storageCfg.seasonsTtlMs || (24 * 60 * 60 * 1000);
   var SEARCH_TTL = 24 * 60 * 60 * 1000;
   var MIRROR_TTL = 6 * 60 * 60 * 1000;
-  var KP_MIRRORS = ["gg", "ws", "cx"];
+  var KP_MIRRORS = ["ws", "cx"];
 
   var MONTHS_RU = [
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
@@ -59,20 +59,54 @@
     var s = String(u || "").trim();
     return /^https?:\/\//i.test(s) ? s : "#";
   }
+  function extractNumericKpId(itemOrUrl) {
+    if (itemOrUrl && typeof itemOrUrl === "object") {
+      var rawId = String(itemOrUrl.filmId || "").trim();
+      if (/^\d+$/.test(rawId)) return rawId;
+      itemOrUrl = itemOrUrl.url || "";
+    }
+    var m = String(itemOrUrl || "").match(/(?:iframe\.cloud\/see\/|kinopoisk\.(?:ru|cx|ws|gg)\/(?:film|series)\/)(\d+)/i);
+    return m ? m[1] : "";
+  }
+  function buildIframeCloudUrl(id) {
+    var cleanId = String(id || "").replace(/\D+/g, "");
+    return cleanId ? ("https://iframe.cloud/see/" + encodeURIComponent(cleanId)) : "";
+  }
   function normalizeKpMirrorUrl(url, tld) {
     var s = sanitizeUrl(url);
     if (s === "#") return "#";
-    var zone = tld || "gg";
+    var zone = tld || "ws";
     return s.replace(/(kinopoisk)\.(ru|cx|ws|gg)(?=(?:[/?#]|$))/gi, "$1." + zone);
   }
   function isKinopoiskMirrorUrl(url) {
     return /^https?:\/\/(?:www\.)?kinopoisk\.(?:ru|cx|ws|gg)(?:[/?#]|$)/i.test(String(url || "").trim());
   }
-  function buildMirrorCandidates(url) {
-    var base = sanitizeUrl(url);
-    if (base === "#") return [];
-    if (!isKinopoiskMirrorUrl(base)) return [base];
-    return KP_MIRRORS.map(function (tld) { return normalizeKpMirrorUrl(base, tld); });
+  function buildWatchCandidates(item) {
+    var rawUrl = sanitizeUrl(item && item.url);
+    var kpId = extractNumericKpId(item);
+    var isSer = Boolean(item && (item.isSeries || /сериал/i.test(String(item.category || ""))));
+    var list = [];
+
+    if (kpId) {
+      list.push(buildIframeCloudUrl(kpId));
+      var baseWs = isSer ? "https://www.kinopoisk.ws/series/" : "https://www.kinopoisk.ws/film/";
+      var baseCx = isSer ? "https://www.kinopoisk.cx/series/" : "https://www.kinopoisk.cx/film/";
+      list.push(baseWs + encodeURIComponent(kpId) + "/");
+      list.push(baseCx + encodeURIComponent(kpId) + "/");
+      return list;
+    }
+
+    if (rawUrl !== "#") {
+      if (isKinopoiskMirrorUrl(rawUrl)) {
+        KP_MIRRORS.forEach(function (tld) {
+          var u = normalizeKpMirrorUrl(rawUrl, tld);
+          if (list.indexOf(u) === -1) list.push(u);
+        });
+      } else {
+        list.push(rawUrl);
+      }
+    }
+    return list;
   }
   function isStubResponse(status, bodyText) {
     if (status < 200 || status >= 400) return true;
@@ -88,10 +122,10 @@
       (low.indexOf("cloudflare") !== -1 && low.indexOf("error 10") !== -1)
     );
   }
-  function probeMirrorUrl(candidateUrl, timeoutMs, done) {
+  function probeCandidateUrl(candidateUrl, timeoutMs, done) {
     var xhr = new XMLHttpRequest();
     xhr.open("GET", candidateUrl, true);
-    xhr.timeout = timeoutMs || 2500;
+    xhr.timeout = timeoutMs || 2400;
     var finished = false;
     function finish(ok) {
       if (finished) return;
@@ -116,8 +150,8 @@
     xhr.onerror = function () { finish(false); };
     xhr.send();
   }
-  function resolveMirrorUrl(rawUrl, onResolved) {
-    var candidates = buildMirrorCandidates(rawUrl);
+  function resolveWatchUrl(item, onResolved) {
+    var candidates = buildWatchCandidates(item);
     if (!candidates.length) {
       onResolved("#");
       return;
@@ -126,8 +160,9 @@
       onResolved(candidates[0]);
       return;
     }
+    var kpId = extractNumericKpId(item);
+    var cacheKey = kpId ? ("kp_" + kpId) : normalizeKpMirrorUrl(item && item.url, "ru");
     var mCache = loadCache(MIRROR_CACHE_KEY);
-    var cacheKey = normalizeKpMirrorUrl(rawUrl, "ru");
     var cached = mCache[cacheKey];
     if (cached && (Date.now() - cached.ts < MIRROR_TTL) && cached.url) {
       onResolved(cached.url);
@@ -140,7 +175,7 @@
         return;
       }
       var candidate = candidates[idx++];
-      probeMirrorUrl(candidate, 2200, function (ok) {
+      probeCandidateUrl(candidate, 2200, function (ok) {
         if (ok) {
           mCache[cacheKey] = { ts: Date.now(), url: candidate };
           saveCache(MIRROR_CACHE_KEY, mCache);
@@ -152,18 +187,19 @@
     }
     next();
   }
-  function bindWatchLink(linkEl, rawUrl) {
-    var initialUrl = isKinopoiskMirrorUrl(rawUrl) ? normalizeKpMirrorUrl(rawUrl, "gg") : sanitizeUrl(rawUrl);
+  function bindWatchLink(linkEl, item) {
+    var candidates = buildWatchCandidates(item);
+    var initialUrl = candidates.length ? candidates[0] : "#";
     linkEl.href = initialUrl;
     linkEl.target = "_blank";
     linkEl.rel = "noopener noreferrer";
-    if (!isKinopoiskMirrorUrl(rawUrl)) return;
+    if (candidates.length <= 1) return;
 
     linkEl.addEventListener("click", function (ev) {
       if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
       ev.preventDefault();
       var win = window.open("", "_blank");
-      resolveMirrorUrl(rawUrl, function (resolved) {
+      resolveWatchUrl(item, function (resolved) {
         linkEl.href = resolved;
         if (win && !win.closed) {
           try { win.opener = null; } catch (e) {}
@@ -589,8 +625,9 @@
     var base = isSer ? (watchUrls.seriesCx || "https://www.kinopoisk.cx/series/") : (watchUrls.filmCx || "https://www.kinopoisk.cx/film/");
     var rawUrl = hasText(f.url)
       ? sanitizeUrl(f.url)
-      : (id ? (base + encodeURIComponent(id) + "/") : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title)));
-    var url = isKinopoiskMirrorUrl(rawUrl) ? normalizeKpMirrorUrl(rawUrl, "gg") : rawUrl;
+      : (/^\d+$/.test(id)
+        ? buildIframeCloudUrl(id)
+        : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title)));
     return {
       filmId: id,
       title: title,
@@ -605,7 +642,7 @@
       slogan: f.slogan || "",
       poster: poster,
       isSeries: isSer,
-      url: url
+      url: rawUrl
     };
   }
 
@@ -1065,7 +1102,7 @@
         var watchLink = document.createElement("a");
         watchLink.className = "watch-btn";
         watchLink.textContent = "Смотреть";
-        bindWatchLink(watchLink, item.url);
+        bindWatchLink(watchLink, item);
         actionsRow.appendChild(watchLink);
 
         if (!isCol) {
@@ -1130,7 +1167,7 @@
       var watch = document.createElement("a");
       watch.className = "watch-btn";
       watch.textContent = "Смотреть";
-      bindWatchLink(watch, item.url);
+      bindWatchLink(watch, item);
 
       var infoBtn = document.createElement("button");
       infoBtn.type = "button";
