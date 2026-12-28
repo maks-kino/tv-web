@@ -11,9 +11,12 @@
   var DETAILS_CACHE_KEY = storageCfg.detailsCache || "kp_tv_cache_details_v1";
   var SEASONS_CACHE_KEY = storageCfg.seasonsCache || "kp_tv_cache_seasons_v1";
   var SEARCH_CACHE_KEY = "kp_tv_cache_search_v1";
+  var MIRROR_CACHE_KEY = "kp_tv_mirror_cache_v1";
   var DETAILS_TTL = storageCfg.detailsTtlMs || (48 * 60 * 60 * 1000);
   var SEASONS_TTL = storageCfg.seasonsTtlMs || (24 * 60 * 60 * 1000);
   var SEARCH_TTL = 24 * 60 * 60 * 1000;
+  var MIRROR_TTL = 6 * 60 * 60 * 1000;
+  var KP_MIRRORS = ["gg", "ws", "cx"];
 
   var MONTHS_RU = [
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
@@ -55,6 +58,121 @@
   function sanitizeUrl(u) {
     var s = String(u || "").trim();
     return /^https?:\/\//i.test(s) ? s : "#";
+  }
+  function normalizeKpMirrorUrl(url, tld) {
+    var s = sanitizeUrl(url);
+    if (s === "#") return "#";
+    var zone = tld || "gg";
+    return s.replace(/(kinopoisk)\.(ru|cx|ws|gg)(?=(?:[/?#]|$))/gi, "$1." + zone);
+  }
+  function isKinopoiskMirrorUrl(url) {
+    return /^https?:\/\/(?:www\.)?kinopoisk\.(?:ru|cx|ws|gg)(?:[/?#]|$)/i.test(String(url || "").trim());
+  }
+  function buildMirrorCandidates(url) {
+    var base = sanitizeUrl(url);
+    if (base === "#") return [];
+    if (!isKinopoiskMirrorUrl(base)) return [base];
+    return KP_MIRRORS.map(function (tld) { return normalizeKpMirrorUrl(base, tld); });
+  }
+  function isStubResponse(status, bodyText) {
+    if (status < 200 || status >= 400) return true;
+    var txt = String(bodyText || "").trim();
+    if (!txt) return false;
+    var low = txt.toLowerCase();
+    return (
+      low.indexOf(" заглуш") !== -1 ||
+      low.indexOf("temporarily unavailable") !== -1 ||
+      low.indexOf("service unavailable") !== -1 ||
+      low.indexOf("domain parked") !== -1 ||
+      low.indexOf("coming soon") !== -1 ||
+      (low.indexOf("cloudflare") !== -1 && low.indexOf("error 10") !== -1)
+    );
+  }
+  function probeMirrorUrl(candidateUrl, timeoutMs, done) {
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", candidateUrl, true);
+    xhr.timeout = timeoutMs || 2500;
+    var finished = false;
+    function finish(ok) {
+      if (finished) return;
+      finished = true;
+      try { xhr.abort(); } catch (e) {}
+      done(ok);
+    }
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState === 2) {
+        if (xhr.status >= 400 || xhr.status === 0) finish(false);
+        return;
+      }
+      if (xhr.readyState === 4) {
+        if (xhr.status === 0) {
+          finish(false);
+          return;
+        }
+        finish(!isStubResponse(xhr.status, xhr.responseText));
+      }
+    };
+    xhr.ontimeout = function () { finish(false); };
+    xhr.onerror = function () { finish(false); };
+    xhr.send();
+  }
+  function resolveMirrorUrl(rawUrl, onResolved) {
+    var candidates = buildMirrorCandidates(rawUrl);
+    if (!candidates.length) {
+      onResolved("#");
+      return;
+    }
+    if (candidates.length === 1) {
+      onResolved(candidates[0]);
+      return;
+    }
+    var mCache = loadCache(MIRROR_CACHE_KEY);
+    var cacheKey = normalizeKpMirrorUrl(rawUrl, "ru");
+    var cached = mCache[cacheKey];
+    if (cached && (Date.now() - cached.ts < MIRROR_TTL) && cached.url) {
+      onResolved(cached.url);
+      return;
+    }
+    var idx = 0;
+    function next() {
+      if (idx >= candidates.length) {
+        onResolved(candidates[candidates.length - 1]);
+        return;
+      }
+      var candidate = candidates[idx++];
+      probeMirrorUrl(candidate, 2200, function (ok) {
+        if (ok) {
+          mCache[cacheKey] = { ts: Date.now(), url: candidate };
+          saveCache(MIRROR_CACHE_KEY, mCache);
+          onResolved(candidate);
+          return;
+        }
+        next();
+      });
+    }
+    next();
+  }
+  function bindWatchLink(linkEl, rawUrl) {
+    var initialUrl = isKinopoiskMirrorUrl(rawUrl) ? normalizeKpMirrorUrl(rawUrl, "gg") : sanitizeUrl(rawUrl);
+    linkEl.href = initialUrl;
+    linkEl.target = "_blank";
+    linkEl.rel = "noopener noreferrer";
+    if (!isKinopoiskMirrorUrl(rawUrl)) return;
+
+    linkEl.addEventListener("click", function (ev) {
+      if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      var win = window.open("", "_blank");
+      resolveMirrorUrl(rawUrl, function (resolved) {
+        linkEl.href = resolved;
+        if (win && !win.closed) {
+          try { win.opener = null; } catch (e) {}
+          win.location.replace(resolved);
+        } else {
+          window.open(resolved, "_blank", "noopener,noreferrer");
+        }
+      });
+    });
   }
   function stripHtml(v) {
     return String(v || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -316,7 +434,7 @@
         if (headers[k]) xhr.setRequestHeader(k, headers[k]);
       });
     }
-    xhr.timeout = timeoutMs || 8000;
+    xhr.timeout = timeoutMs || 6000;
     var finished = false;
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4 || finished) return;
@@ -326,7 +444,7 @@
         return;
       }
       finished = true;
-      fail(new Error("HTTP " + xhr.status));
+      fail(new Error(xhr.status === 0 ? "HTTP 0" : ("HTTP " + xhr.status)));
     };
     xhr.ontimeout = function () {
       if (finished) return;
@@ -336,14 +454,13 @@
     xhr.onerror = function () {
       if (finished) return;
       finished = true;
-      fail(new Error("network"));
+      fail(new Error("HTTP 0"));
     };
     xhr.send();
   }
 
   function apiGet(url, ok, fail, attempt, useProxy) {
     var tryNum = attempt || 0;
-    var maxTries = Math.max(1, Math.min(apiKeys.length || 1, apiKeys.length || 1));
     var key = apiKeys.length ? (apiKeys[keyIdx % apiKeys.length] || "") : "";
     var targetUrl = useProxy ? buildProxiedUrl(url) : url;
     if (!targetUrl) {
@@ -354,12 +471,11 @@
     var headers = { Accept: "application/json" };
     if (key) headers["X-API-KEY"] = key;
 
-    httpJsonGet(targetUrl, headers, 5000, ok, function (err) {
-      var msg = err && err.message ? err.message : "network";
-      var isRetryable = msg === "timeout" || msg === "network" || /HTTP (401|402|408|429|500|502|503|504)/.test(msg);
-      if (isRetryable && tryNum + 1 < maxTries) {
+    httpJsonGet(targetUrl, headers, 3500, ok, function (err) {
+      var msg = err && err.message ? err.message : "HTTP 0";
+      if (/HTTP (402|429)/.test(msg) && tryNum + 1 < Math.min(apiKeys.length || 1, 2)) {
         if (apiKeys.length > 1) keyIdx = (keyIdx + 1) % apiKeys.length;
-        window.setTimeout(function () { apiGet(url, ok, fail, tryNum + 1, useProxy); }, 200);
+        apiGet(url, ok, fail, tryNum + 1, useProxy);
         return;
       }
       if (!useProxy && buildProxiedUrl(url)) {
@@ -408,7 +524,7 @@
     var proxied = buildProxiedUrl(upstream);
     var target = proxied || upstream;
 
-    httpJsonGet(target, null, 7000, function (payload) {
+    httpJsonGet(target, { Accept: "application/json" }, 6000, function (payload) {
       var list = Array.isArray(payload) ? payload : [];
       var mapped = list.map(mapTvMazeShow).filter(Boolean);
       if (mode !== "search") mapped = mapped.slice(0, 40);
@@ -471,7 +587,10 @@
     var year = String(f.year || "").trim() || "—";
     var duration = hasText(f.duration) ? String(f.duration).trim() : (f.filmLength ? (f.filmLength + " мин") : "");
     var base = isSer ? (watchUrls.seriesCx || "https://www.kinopoisk.cx/series/") : (watchUrls.filmCx || "https://www.kinopoisk.cx/film/");
-    var url = id ? (base + encodeURIComponent(id) + "/") : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title));
+    var rawUrl = hasText(f.url)
+      ? sanitizeUrl(f.url)
+      : (id ? (base + encodeURIComponent(id) + "/") : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title)));
+    var url = isKinopoiskMirrorUrl(rawUrl) ? normalizeKpMirrorUrl(rawUrl, "gg") : rawUrl;
     return {
       filmId: id,
       title: title,
@@ -486,7 +605,7 @@
       slogan: f.slogan || "",
       poster: poster,
       isSeries: isSer,
-      url: sanitizeUrl(url)
+      url: url
     };
   }
 
@@ -945,10 +1064,8 @@
 
         var watchLink = document.createElement("a");
         watchLink.className = "watch-btn";
-        watchLink.href = sanitizeUrl(item.url);
-        watchLink.target = "_blank";
-        watchLink.rel = "noopener noreferrer";
         watchLink.textContent = "Смотреть";
+        bindWatchLink(watchLink, item.url);
         actionsRow.appendChild(watchLink);
 
         if (!isCol) {
@@ -1012,10 +1129,8 @@
 
       var watch = document.createElement("a");
       watch.className = "watch-btn";
-      watch.href = sanitizeUrl(item.url);
-      watch.target = "_blank";
-      watch.rel = "noopener noreferrer";
       watch.textContent = "Смотреть";
+      bindWatchLink(watch, item.url);
 
       var infoBtn = document.createElement("button");
       infoBtn.type = "button";
