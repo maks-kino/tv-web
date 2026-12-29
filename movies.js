@@ -16,7 +16,7 @@
   var SEASONS_TTL = storageCfg.seasonsTtlMs || (24 * 60 * 60 * 1000);
   var SEARCH_TTL = 24 * 60 * 60 * 1000;
   var MIRROR_TTL = 6 * 60 * 60 * 1000;
-  var KP_MIRRORS = ["ws", "cx"];
+  var KP_MIRRORS = ["cx", "ws"];
 
   var MONTHS_RU = [
     "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
@@ -71,7 +71,7 @@
   function normalizeKpMirrorUrl(url, tld) {
     var s = sanitizeUrl(url);
     if (s === "#") return "#";
-    var zone = tld || "ws";
+    var zone = tld || "cx";
     return s.replace(/(kinopoisk)\.(ru|cx|ws)(?=(?:[/?#]|$))/gi, "$1." + zone);
   }
   function isKinopoiskMirrorUrl(url) {
@@ -109,7 +109,7 @@
   function isStubResponse(status, bodyText) {
     if (status < 200 || status >= 400) return true;
     var txt = String(bodyText || "").trim();
-    if (!txt) return false;
+    if (!txt) return true;
     var low = txt.toLowerCase();
     return (
       low.indexOf(" заглуш") !== -1 ||
@@ -159,7 +159,7 @@
       return;
     }
     var kpId = extractNumericKpId(item);
-    var cacheKey = kpId ? ("kp_" + kpId) : normalizeKpMirrorUrl(item && item.url, "ws");
+    var cacheKey = kpId ? ("kp_" + kpId) : normalizeKpMirrorUrl(item && item.url, "cx");
     var mCache = loadCache(MIRROR_CACHE_KEY);
     var cached = mCache[cacheKey];
     if (cached && (Date.now() - cached.ts < MIRROR_TTL) && cached.url) {
@@ -620,11 +620,11 @@
     var rating = String(f.ratingKinopoisk || f.rating || "").trim();
     var year = String(f.year || "").trim() || "—";
     var duration = hasText(f.duration) ? String(f.duration).trim() : (f.filmLength ? (f.filmLength + " мин") : "");
-    var baseWs = isSer ? (watchUrls.seriesWs || "https://www.kinopoisk.ws/series/") : (watchUrls.filmWs || "https://www.kinopoisk.ws/film/");
+    var baseCx = isSer ? (watchUrls.seriesCx || "https://www.kinopoisk.cx/series/") : (watchUrls.filmCx || "https://www.kinopoisk.cx/film/");
     var rawUrl = hasText(f.url)
       ? sanitizeUrl(f.url)
       : (/^\d+$/.test(id)
-        ? (baseWs + encodeURIComponent(id) + "/")
+        ? (baseCx + encodeURIComponent(id) + "/")
         : ((watchUrls.queryCx || "https://www.kinopoisk.cx/index.php?kp_query=") + encodeURIComponent(title)));
     return {
       filmId: id,
